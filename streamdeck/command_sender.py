@@ -49,10 +49,7 @@ class StreamDeckCommandSender:
         )
 
     async def get_settings(self, context: ActionInstanceUUIDStr) -> None:
-        await self._send_event(
-            event="getSettings",
-            context=context,
-        )
+        await self._send_event("getSettings", context=context)
 
     async def set_global_settings(self, payload: PluginDefinedData) -> None:
         await self._send_event(
@@ -63,7 +60,7 @@ class StreamDeckCommandSender:
 
     async def get_global_settings(self) -> None:
         await self._send_event(
-            event="getGlobalSettings",
+            "getGlobalSettings",
             context=self._plugin_registration_uuid,
         )
 

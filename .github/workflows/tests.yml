@@ -6,7 +6,6 @@ on:
     paths-ignore: ['*.md', '.gitignore']
   pull_request:
     types: [opened, synchronize, labeled]
-    branches: [main]
 jobs:
   test:
     runs-on: ubuntu-latest

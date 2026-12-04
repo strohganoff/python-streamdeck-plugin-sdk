@@ -17,7 +17,7 @@ def create_logging_action(action_uuid: str) -> Action:
     """Action that logs the event name of every occurring event."""
     logging_action = Action(action_uuid)
 
-    action_component_name = action_uuid.split(".")[-1]
+    action_component_name = action_uuid.rsplit(".", maxsplit=1)[-1]
     logger = getLogger(action_component_name)
 
     def log_event(event_data: EventBase) -> None:
@@ -34,7 +34,7 @@ def create_file_writing_action(action_uuid: str, file: TextIOWrapper) -> Action:
     """Action that saves the full json of every occurring event."""
     file_writing_action = Action(action_uuid)
 
-    action_component_name = action_uuid.split(".")[-1]
+    action_component_name = action_uuid.rsplit(".", maxsplit=1)[-1]
     logger = getLogger(action_component_name)
 
     def write_event(event_data: EventBase) -> None:

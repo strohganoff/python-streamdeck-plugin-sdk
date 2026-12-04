@@ -8,6 +8,7 @@ from pathlib import Path
 
 import platformdirs
 import pytest
+
 from streamdeck.utils.logging import configure_local_logger, configure_streamdeck_logger
 
 
@@ -66,7 +67,7 @@ def test_local_logger(fake_plugin_local_log_dir: Path) -> None:
 
     logger.info(LOG_STATEMENT)
 
-    plugin_component_name = FAKE_PLUGIN_UUID.split(".")[-1]
+    plugin_component_name = FAKE_PLUGIN_UUID.rsplit(".", maxsplit=1)[-1]
 
     log_file = (
         fake_plugin_local_log_dir

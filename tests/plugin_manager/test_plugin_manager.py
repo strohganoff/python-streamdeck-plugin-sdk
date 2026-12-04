@@ -8,12 +8,12 @@ import pytest_mock
 
 from streamdeck.event_handlers.actions import Action
 from streamdeck.manager import EventAdapter, PluginManager
-from streamdeck.websocket import WebSocketEventListener
 from streamdeck.models.events import (  #, event_adapter
     DEFAULT_EVENT_MODELS,
     DEFAULT_EVENT_NAMES,
     EventBase,
 )
+from streamdeck.websocket import WebSocketEventListener
 
 
 @pytest.fixture

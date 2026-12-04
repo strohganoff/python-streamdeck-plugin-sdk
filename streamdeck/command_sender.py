@@ -7,7 +7,7 @@ from streamdeck.models.events.settings import DidReceiveGlobalSettings, DidRecei
 
 
 if TYPE_CHECKING:
-    from typing import Any, Literal
+    from typing import Literal
 
     from pydantic import JsonValue
 
@@ -31,7 +31,7 @@ class StreamDeckCommandSender:
         self._request_broker = request_broker
         self._plugin_registration_uuid = plugin_registration_uuid
 
-    async def _send_event(self, event: EventNameStr, **kwargs: Any) -> None:
+    async def _send_event(self, event: EventNameStr, **kwargs: JsonValue) -> None:
         await self._request_broker.send_event({
             "event": event,
             **kwargs,
@@ -314,7 +314,7 @@ class StreamDeckCommandSender:
             page (int):  Page to show when switching to the profile; indexed from 0.
         """
         # TODO: Should validation happen that ensures the specified profile is declared in manifest.yaml?
-        payload: dict[str, str | int | None] = {}
+        payload: dict[str, JsonValue] = {}
 
         if profile is not None:
             payload = {

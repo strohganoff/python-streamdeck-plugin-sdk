@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from streamdeck.event_handlers.protocol import EventHandlerFunc, SupportsEventHandlers
-    from streamdeck.types import ActionUUIDStr, EventNameStr
+    from streamdeck.types import ActionIdStr, EventNameStr
 
 
 ALL_EVENTS = sentinel("ALL_EVENTS")
@@ -40,7 +40,7 @@ class HandlersRegistry:
     def iter_event_handler_bindings(
         self,
         event_name: EventNameStr | ALL_EVENTS = ALL_EVENTS,
-        event_action_uuid: ActionUUIDStr | None = None,
+        event_action_uuid: ActionIdStr | None = None,
     ) -> Iterator[tuple[EventNameStr, EventHandlerFunc]]:
         """Yield registered event names with their handlers, optionally filtered.
 
@@ -68,7 +68,7 @@ class HandlersRegistry:
     def get_event_handlers(
         self,
         event_name: EventNameStr | ALL_EVENTS,
-        event_action_uuid: ActionUUIDStr | None = None,
+        event_action_uuid: ActionIdStr | None = None,
     ) -> Iterator[EventHandlerFunc]:
         """Yield handlers matching an event name or enumerate all registrations.
 

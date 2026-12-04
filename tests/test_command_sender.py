@@ -160,9 +160,10 @@ def test_command_sender_methods(
 
     method = getattr(command_sender, method_name)
     if context is not None:
-        asyncio.run(method(context, **extra_args))
+        result = asyncio.run(method(context, **extra_args))
     else:
-        asyncio.run(method(**extra_args))
+        result = asyncio.run(method(**extra_args))
+    assert result is None
 
     # Build the expected data structure to send through the WebSocket
     expected_data = {

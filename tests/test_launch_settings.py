@@ -2,6 +2,7 @@ import asyncio
 import json
 import subprocess
 import sys
+from pathlib import Path
 from unittest.mock import AsyncMock, Mock, call
 
 import pytest
@@ -11,7 +12,7 @@ from streamdeck.models.configs import StreamDeckToolConfig
 from streamdeck.models.launch import LaunchArguments
 
 
-def host_args(port_flag="-port"):
+def host_args(port_flag: str = "-port"):
     return [
         port_flag,
         "12345",
@@ -27,7 +28,12 @@ def host_args(port_flag="-port"):
 @pytest.mark.parametrize("port_flag", ["-port", "-p"])
 @pytest.mark.parametrize("debug_flag", ["--debug", "-d"])
 @pytest.mark.parametrize("listener_flag", ["--event-listener", "--event-listener-modules"])
-def test_host_flags_and_development_options(tmp_path, port_flag, debug_flag, listener_flag):
+def test_host_flags_and_development_options(
+    tmp_path: Path,
+    port_flag: str,
+    debug_flag: str,
+    listener_flag: str,
+):
     launch = LaunchArguments(
         _cli_parse_args=[
             *host_args(port_flag),
@@ -55,7 +61,7 @@ def test_host_flags_and_development_options(tmp_path, port_flag, debug_flag, lis
     assert launch.event_listener_modules == ["example.listener_a", "example.listener_b"]
 
 
-def test_defaults_are_resolved_at_parse_time(tmp_path, monkeypatch):
+def test_defaults_are_resolved_at_parse_time(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PORT", "9999")
     monkeypatch.setenv("ACTION_SCRIPTS", '["does.not.exist"]')
@@ -69,7 +75,10 @@ def test_defaults_are_resolved_at_parse_time(tmp_path, monkeypatch):
     assert launch.debug_port is None
 
 
-def test_launch_sources_exclude_constructor_dotenv_and_secrets(tmp_path, monkeypatch):
+def test_launch_sources_exclude_constructor_dotenv_and_secrets(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
     monkeypatch.chdir(tmp_path)
     (tmp_path / ".env").write_text('debug=9999\naction_scripts=["does.not.exist"]\n')
     secrets = tmp_path / "secrets"
@@ -100,7 +109,7 @@ def test_launch_sources_exclude_constructor_dotenv_and_secrets(tmp_path, monkeyp
         {"plugin": {"uuid": {}}},
     ],
 )
-def test_registration_info_requires_nested_string_uuid(info):
+def test_registration_info_requires_nested_string_uuid(info: dict[str, object]):
     args = host_args()
     args[-1] = json.dumps(info)
     with pytest.raises(ValidationError) as exc:
@@ -125,7 +134,7 @@ def test_registration_info_extracts_only_used_fields():
 
 
 @pytest.mark.parametrize("module", ["streamdeck", "streamdeck.utils.helper_actions"])
-def test_cli_help_and_helper_import_in_fresh_process(module):
+def test_cli_help_and_helper_import_in_fresh_process(module: str):
     args = ["-m", module, "--help"] if module == "streamdeck" else ["-c", f"import {module}"]
     result = subprocess.run([sys.executable, *args], capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -134,7 +143,7 @@ def test_cli_help_and_helper_import_in_fresh_process(module):
         assert "--help" in result.stdout
 
 
-def test_plugin_directory_rejects_a_file(tmp_path):
+def test_plugin_directory_rejects_a_file(tmp_path: Path):
     path = tmp_path / "file.txt"
     path.write_text("not a directory")
     with pytest.raises(ValidationError) as exc:
@@ -143,7 +152,13 @@ def test_plugin_directory_rejects_a_file(tmp_path):
 
 
 @pytest.mark.parametrize("change", ["missing", "port", "json", "identity", "unknown", "directory"])
-def test_invalid_launch_exits_before_startup(tmp_path, capsys, caplog, monkeypatch, change):
+def test_invalid_launch_exits_before_startup(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+):
     from streamdeck.__main__ import main
 
     args = host_args()
@@ -169,7 +184,7 @@ def test_invalid_launch_exits_before_startup(tmp_path, capsys, caplog, monkeypat
         assert "Invalid launch arguments:" in caplog.text
 
 
-def test_help_does_not_require_host_arguments(capsys):
+def test_help_does_not_require_host_arguments(capsys: pytest.CaptureFixture[str]):
     with pytest.raises(SystemExit) as exc:
         LaunchArguments(_cli_parse_args=["--help"])
     assert exc.value.code == 0
@@ -179,7 +194,10 @@ def test_help_does_not_require_host_arguments(capsys):
     assert "--event-listener" in help_text
 
 
-def test_cli_precedence_does_not_import_invalid_toml_action(tmp_path, monkeypatch):
+def test_cli_precedence_does_not_import_invalid_toml_action(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "pyproject.toml").write_text(
         '[tool.streamdeck]\naction_scripts=["does.not.exist"]\n'
@@ -192,7 +210,7 @@ def test_cli_precedence_does_not_import_invalid_toml_action(tmp_path, monkeypatc
         StreamDeckToolConfig(_cli_parse_args=[])
 
 
-def test_omitted_cli_actions_preserve_toml(tmp_path, monkeypatch):
+def test_omitted_cli_actions_preserve_toml(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "pyproject.toml").write_text(
         '[tool.streamdeck]\naction_scripts=["tests.data.test_action1"]\n'
@@ -203,7 +221,7 @@ def test_omitted_cli_actions_preserve_toml(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("explicit_args", [False, True])
 def test_launcher_imports_from_plugin_directory_and_registers_listeners_first(
-    tmp_path, monkeypatch, explicit_args
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, explicit_args: bool
 ):
     import streamdeck.__main__ as entry
 
@@ -262,7 +280,11 @@ def test_launcher_imports_from_plugin_directory_and_registers_listeners_first(
 
 
 @pytest.mark.parametrize("phase", ["settings", "listener", "action", "run"])
-def test_main_logs_startup_and_runtime_failures(monkeypatch, caplog, phase):
+def test_main_logs_startup_and_runtime_failures(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    phase: str,
+):
     import streamdeck.__main__ as entry
 
     error = RuntimeError(f"{phase} failed")
@@ -293,7 +315,10 @@ def test_main_logs_startup_and_runtime_failures(monkeypatch, caplog, phase):
     assert "Plugin startup or execution failed" in caplog.text
 
 
-def test_run_plugin_uses_supplied_settings_without_reading_process_args(tmp_path, monkeypatch):
+def test_run_plugin_uses_supplied_settings_without_reading_process_args(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
     import streamdeck.__main__ as entry
 
     monkeypatch.chdir(tmp_path)

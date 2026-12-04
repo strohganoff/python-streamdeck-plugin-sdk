@@ -51,7 +51,7 @@ def configure_local_logger(
         log_level (int, optional): The logging level. Defaults to logging.DEBUG.
     """
     # The log file name is the last component of the plugin_uuid.
-    plugin_component_name = plugin_uuid.split(".")[-1]
+    plugin_component_name = plugin_uuid.rsplit(".", maxsplit=1)[-1]
 
     local_log_filepath = (
         plugin_local_data_dir(plugin_uuid=plugin_uuid) / f"logs/{plugin_component_name}.log"

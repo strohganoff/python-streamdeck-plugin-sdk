@@ -8,6 +8,7 @@ from pathlib import Path
 
 import platformdirs
 import pytest
+
 from streamdeck.utils.logging import configure_local_logger, configure_streamdeck_logger
 
 
@@ -57,21 +58,21 @@ def test_local_logger(fake_plugin_local_log_dir: Path) -> None:
     Args:
         fake_plugin_local_log_dir (Path): The fake local log directory path provided by the fixture.
     """
-    FAKE_LOGGER_NAME = "TEST-PLUGIN-FILE"
-    FAKE_PLUGIN_UUID = "com.test.spotifier"
-    LOG_STATEMENT = "Test log."
+    fake_logger_name = "TEST-PLUGIN-FILE"
+    fake_plugin_uuid = "com.test.spotifier"
+    log_statement = "Test log."
 
-    configure_local_logger(name=FAKE_LOGGER_NAME, plugin_uuid=FAKE_PLUGIN_UUID)
-    logger = logging.getLogger(FAKE_LOGGER_NAME)
+    configure_local_logger(name=fake_logger_name, plugin_uuid=fake_plugin_uuid)
+    logger = logging.getLogger(fake_logger_name)
 
-    logger.info(LOG_STATEMENT)
+    logger.info(log_statement)
 
-    plugin_component_name = FAKE_PLUGIN_UUID.split(".")[-1]
+    plugin_component_name = fake_plugin_uuid.rsplit(".", maxsplit=1)[-1]
 
     log_file = (
         fake_plugin_local_log_dir
         / "com.elgato.StreamDeck/Plugins"
-        / f"{FAKE_PLUGIN_UUID}.sdPlugin"
+        / f"{fake_plugin_uuid}.sdPlugin"
         / f"logs/{plugin_component_name}.log"
     )
 
@@ -81,7 +82,7 @@ def test_local_logger(fake_plugin_local_log_dir: Path) -> None:
         actual_log_file_output = f.read()
         # We don't want to make too many assumptions here about the format of the log output.
         assert "INFO" in actual_log_file_output
-        assert LOG_STATEMENT in actual_log_file_output
+        assert log_statement in actual_log_file_output
         # Probably don't need to assert that the logger's name is in the log.
         # assert fake_name in actual_log_file_output
 
@@ -94,22 +95,22 @@ def test_streamdeck_logger(fake_streamdeck_log_dir: Path) -> None:
     Args:
         fake_streamdeck_log_dir (Path): The fake Stream Deck log directory path provided by the fixture.
     """
-    FAKE_LOGGER_NAME = "my_test_name"
-    FAKE_PLUGIN_UUID = "com.test.plugin"
-    LOG_STATEMENT = "Testing 123..."
+    fake_logger_name = "my_test_name"
+    fake_plugin_uuid = "com.test.plugin"
+    log_statement = "Testing 123..."
 
-    configure_streamdeck_logger(name=FAKE_LOGGER_NAME, plugin_uuid=FAKE_PLUGIN_UUID)
-    logger = logging.getLogger(FAKE_LOGGER_NAME)
+    configure_streamdeck_logger(name=fake_logger_name, plugin_uuid=fake_plugin_uuid)
+    logger = logging.getLogger(fake_logger_name)
 
-    logger.info(LOG_STATEMENT)
+    logger.info(log_statement)
 
-    log_file = fake_streamdeck_log_dir / "ElgatoStreamDeck" / f"{FAKE_PLUGIN_UUID}.log"
+    log_file = fake_streamdeck_log_dir / "ElgatoStreamDeck" / f"{fake_plugin_uuid}.log"
 
     assert log_file.exists()
     with log_file.open("r") as f:
         actual_log_file_output = f.read()
         # We don't want to make too many assumptions here about the format of the log output.
         assert "INFO" in actual_log_file_output
-        assert LOG_STATEMENT in actual_log_file_output
+        assert log_statement in actual_log_file_output
         # Probably don't need to assert that the logger's name is in the log.
-        assert FAKE_LOGGER_NAME in actual_log_file_output
+        assert fake_logger_name in actual_log_file_output

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import suppress
 from typing import TYPE_CHECKING, ClassVar, cast
 
 import pytest
@@ -51,7 +52,8 @@ def test_multiple_listeners_merge_and_cleanup() -> None:
                 break
         await manager.stop()
         assert set(events) == {"a", "b", "c", "d"}
-        assert first.stopped and second.stopped
+        assert first.stopped
+        assert second.stopped
 
     asyncio.run(scenario())
 
@@ -170,7 +172,7 @@ def test_event_stream_error_is_preserved_when_cleanup_fails() -> None:
         manager = EventListenerManager()
         manager.add_listener(FailingStopListener([]))
         manager.add_listener(FailingStopListener([]))
-        manager._event_queue.put_nowait(cast(str, 123))
+        manager._event_queue.put_nowait(cast("str", 123))
 
         with pytest.raises(TypeError, match="Unexpected event queue item"):
             async for _ in manager.event_stream():
@@ -215,10 +217,8 @@ def test_normal_completion_does_not_end_stream_and_stop_cancels_waiter() -> None
             raise AssertionError("A normally completed listener must not end the stream.")
         await manager.stop()
         pending.cancel()
-        try:
+        with suppress(asyncio.CancelledError, StopAsyncIteration):
             await pending
-        except (asyncio.CancelledError, StopAsyncIteration):
-            pass
         await stream.aclose()
         assert listener.stopped
 

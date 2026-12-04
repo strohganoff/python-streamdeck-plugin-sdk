@@ -20,6 +20,7 @@ from streamdeck.request_broker import RequestBroker
 from streamdeck.utils.logging import configure_streamdeck_logger
 from streamdeck.websocket import WebSocketEventListener, WebSocketTransport
 
+
 if sys.version_info < (3, 11):
     from exceptiongroup import ExceptionGroup
 

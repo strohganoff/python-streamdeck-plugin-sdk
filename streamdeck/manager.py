@@ -19,6 +19,7 @@ from streamdeck.models.events.common import ActionInstanceEventMixin
 from streamdeck.utils.logging import configure_streamdeck_logger
 from streamdeck.websocket import WebSocketEventListener, WebSocketTransport
 
+
 if sys.version_info < (3, 11):
     from exceptiongroup import ExceptionGroup
 

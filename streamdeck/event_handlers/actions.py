@@ -20,7 +20,7 @@ from streamdeck.event_handlers.protocol import (
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
-    from streamdeck.types import ActionUUIDStr, EventNameStr
+    from streamdeck.types import ActionIdStr, EventNameStr
 
 
 
@@ -92,10 +92,10 @@ class GlobalAction(ActionBase):
 
 class Action(ActionBase):
     """Represents an action that can be performed for a specific action, with event handlers for specific event types."""
-    uuid: ActionUUIDStr
+    uuid: ActionIdStr
     """The unique identifier for the action."""
 
-    def __init__(self, uuid: ActionUUIDStr) -> None:
+    def __init__(self, uuid: ActionIdStr) -> None:
         """Initialize an Action instance.
 
         Args:
@@ -108,5 +108,3 @@ class Action(ActionBase):
     def name(self) -> str:
         """The name of the action, derived from the last part of the UUID."""
         return self.uuid.split(".")[-1]
-
-

@@ -2,14 +2,14 @@ from __future__ import annotations
 
 from typing import Annotated, Generic, Literal, NamedTuple, TypeAlias, Union
 
-from pydantic import Field
+from pydantic import UUID4, Field
 from typing_extensions import TypedDict, TypeVar
 
 from streamdeck.models.events.base import ConfiguredBaseModel
 from streamdeck.types import (  # noqa: TC001
-    ActionInstanceUUIDStr,
-    DeviceUUIDStr,
-    EventNameStr,
+    ActionIdStr,
+    ActionInstanceIdStr,
+    DeviceIdStr,
     PluginDefinedData,
 )
 
@@ -18,16 +18,23 @@ from streamdeck.types import (  # noqa: TC001
 
 class ActionInstanceEventMixin:
     """Mixin for events that identify an action and one of its instances."""
-    action: EventNameStr
+    action: ActionIdStr
     """Unique identifier of the action"""
-    context: ActionInstanceUUIDStr
+    context: ActionInstanceIdStr
     """Identifies the instance of an action that caused the event, i.e. the specific key or dial."""
 
 
 class DeviceSpecificEventMixin:
     """Mixin class for event models that have a device field."""
-    device: DeviceUUIDStr
+    device: DeviceIdStr
     """Unique identifier of the Stream Deck device that this event is associated with."""
+
+
+class RequestCorrelationMixin:
+    """Mixin for response events that may include the originating request ID."""
+
+    id: UUID4 | None = None
+    """UUIDv4 request identifier, absent for unsolicited updates."""
 
 
 ## Payload models and metadata used by multiple event models.

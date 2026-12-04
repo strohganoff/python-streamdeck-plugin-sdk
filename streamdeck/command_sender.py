@@ -48,7 +48,7 @@ class StreamDeckCommandSender:
             payload=payload,
         )
 
-    async def get_settings(self, context: ActionInstanceUUIDStr) -> None:
+    async def get_settings(self, context: ActionInstanceIdStr) -> None:
         await self._send_event("getSettings", context=context)
 
     async def set_global_settings(self, payload: PluginDefinedData) -> None:
@@ -64,14 +64,14 @@ class StreamDeckCommandSender:
             context=self._plugin_registration_uuid,
         )
 
-    async def open_url(self, context: ActionInstanceUUIDStr, url: str) -> None:
+    async def open_url(self, context: ActionInstanceIdStr, url: str) -> None:
         await self._send_event(
             event="openUrl",
             context=context,
             payload={"url": url},
         )
 
-    async def log_message(self, context: ActionInstanceUUIDStr, message: str) -> None:
+    async def log_message(self, context: ActionInstanceIdStr, message: str) -> None:
         await self._send_event(
             event="logMessage",
             context=context,
@@ -80,7 +80,7 @@ class StreamDeckCommandSender:
 
     async def set_title(
         self,
-        context: ActionInstanceUUIDStr,
+        context: ActionInstanceIdStr,
         state: int | None = None,
         target: Literal["hardware", "software", "both"] | None = None,
         title: str | None = None,
@@ -102,7 +102,7 @@ class StreamDeckCommandSender:
 
     async def set_image(
         self,
-        context: ActionInstanceUUIDStr,
+        context: ActionInstanceIdStr,
         image: str,  # base64 encoded image,
         target: Literal["hardware", "software", "both"],
         state: int,

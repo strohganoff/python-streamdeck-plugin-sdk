@@ -29,8 +29,8 @@ def host_args(port_flag="-port"):
 @pytest.mark.parametrize("listener_flag", ["--event-listener", "--event-listener-modules"])
 def test_host_flags_and_development_options(tmp_path, port_flag, debug_flag, listener_flag):
     launch = LaunchArguments(
-        _cli_parse_args=host_args(port_flag)
-        + [
+        _cli_parse_args=[
+            *host_args(port_flag),
             "--plugin-dir",
             str(tmp_path),
             debug_flag,
@@ -138,7 +138,7 @@ def test_plugin_directory_rejects_a_file(tmp_path):
     path = tmp_path / "file.txt"
     path.write_text("not a directory")
     with pytest.raises(ValidationError) as exc:
-        LaunchArguments(_cli_parse_args=host_args() + ["--plugin-dir", str(path)])
+        LaunchArguments(_cli_parse_args=[*host_args(), "--plugin-dir", str(path)])
     assert "Path does not point to a directory" in str(exc.value)
 
 

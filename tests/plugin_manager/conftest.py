@@ -17,7 +17,7 @@ async def _empty_event_stream() -> AsyncIterator[str]:
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Callable
 
     import pytest_mock
 
@@ -25,21 +25,25 @@ if TYPE_CHECKING:
 
 
 @pytest.fixture
-def plugin_manager(port_number: int, plugin_registration_uuid: str) -> PluginManager:
-    """Fixture that provides a configured instance of PluginManager for testing.
+def plugin_manager_factory(
+    port_number: int, plugin_registration_uuid: str
+) -> Callable[[], PluginManager]:
+    """Provide a factory for constructing a manager after test patches are installed."""
+    def _create_plugin_manager() -> PluginManager:
+        return PluginManager(
+            port=port_number,
+            plugin_uuid="test-plugin-uuid",
+            plugin_registration_uuid=plugin_registration_uuid,
+            register_event="registerPlugin",
+        )
 
-    Returns:
-        PluginManager: An instance of PluginManager with test parameters.
-    """
-    plugin_uuid = "test-plugin-uuid"
-    register_event = "registerPlugin"
+    return _create_plugin_manager
 
-    return PluginManager(
-        port=port_number,
-        plugin_uuid=plugin_uuid,
-        plugin_registration_uuid=plugin_registration_uuid,
-        register_event=register_event,
-    )
+
+@pytest.fixture
+def plugin_manager(plugin_manager_factory: Callable[[], PluginManager]) -> PluginManager:
+    """Provide a configured instance of PluginManager for testing."""
+    return plugin_manager_factory()
 
 
 @pytest.fixture(autouse=True)

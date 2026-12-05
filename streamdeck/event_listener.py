@@ -208,7 +208,7 @@ class EventListenerManager:
             ExceptionGroup: One or more ordinary listener cleanup failures.
         """
         logger.info("Starting event stream.")
-        primary_error: BaseException | None = None
+        completed_normally = False
         try:
             for registration in self._listeners:
                 registration.task = asyncio.create_task(
@@ -222,14 +222,12 @@ class EventListenerManager:
                 if not isinstance(item, (str, bytes)):
                     raise TypeError(f"Unexpected event queue item: {item!r}")
                 yield item
-        except BaseException as exc:
-            primary_error = exc
-            raise
+            completed_normally = True
         finally:
             try:
                 await self.stop()
             except BaseException:
-                if primary_error is None:
+                if completed_normally:
                     raise
 
 

@@ -54,7 +54,18 @@ def mock_streamdeck_logger(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def patch_websocket_transport(monkeypatch: pytest.MonkeyPatch) -> Mock:
-    """Provide the manager with a transport that performs no network I/O."""
+    """Patch the manager's WebSocket transport to avoid network I/O.
+
+    The mock can be configured to return inbound frames from `receive()` or
+    inspect outbound command payloads sent through `send_event()`.
+
+    Args:
+        monkeypatch: pytest's monkeypatch fixture, used to replace the
+            transport constructed by `PluginManager`.
+
+    Returns:
+        Mock: The autospecced WebSocketTransport instance used by the manager.
+    """
     transport: Mock = create_autospec(WebSocketTransport, spec_set=True)
     transport.__aenter__.return_value = transport
     transport.__aexit__.return_value = False

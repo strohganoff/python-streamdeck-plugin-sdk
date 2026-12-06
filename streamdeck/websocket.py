@@ -137,6 +137,12 @@ class WebSocketEventListener(EventListener):
     event_models: ClassVar[list[type[EventBase]]] = DEFAULT_EVENT_MODELS
 
     def __init__(self, transport: WebSocketTransport) -> None:
+        """Initialize the listener with the transport it reads from.
+
+        Args:
+            transport: Active Stream Deck WebSocket transport used to receive
+                inbound frames.
+        """
         self._transport = transport
 
     async def listen(self) -> AsyncIterator[str | bytes]:

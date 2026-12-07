@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 
 
 _END_DISPATCH = sentinel("_END_DISPATCH")
+"""Queue marker indicating that the event source has finished routing."""
 
 
 class EventStreamProcessor:
@@ -32,6 +33,11 @@ class EventStreamProcessor:
         self,
         dispatch: Callable[[EventBase], Awaitable[None]],
     ) -> None:
+        """Initialize the processor with the callback used to dispatch events.
+
+        Args:
+            dispatch: Async callback that processes one validated event.
+        """
         self._dispatch = dispatch
 
     async def _route_events(

@@ -1,4 +1,15 @@
-"""Async WebSocket transport and Stream Deck event listener."""
+"""Connect to Stream Deck's WebSocket server and send or receive events.
+
+`WebSocketTransport` owns the connection and provides the raw async send and
+receive operations. `WebSocketEventListener` is the connection's sole reader;
+its async `listen()` iterator yields inbound messages to the
+`EventListenerManager`, which merges them with messages from custom listeners.
+
+Outbound commands use the same active connection through the transport's
+`send_event()`. The `StreamDeckCommandSender` builds command payloads and
+delegates sending through the request broker, while connection setup and
+cleanup remain owned by the runtime via the transport's async context manager.
+"""
 
 from __future__ import annotations
 
@@ -42,7 +53,15 @@ class WebSocketTransport:
     """Own the connection and provide raw asynchronous send and receive calls."""
 
     def __init__(self, port: int) -> None:
-        """Initialize a transport for the local Stream Deck WebSocket server."""
+        """Initialize the transport for the local Stream Deck WebSocket server.
+
+        The connection is established later by :meth:`start`, so constructing
+        a transport does not perform network I/O.
+
+        Args:
+            port: The local port number provided by Stream Deck for the
+                WebSocket connection.
+        """
         self._port = port
         self._connection: ClientConnection | None = None
 
@@ -79,7 +98,12 @@ class WebSocketTransport:
             await connection.close()
 
     async def __aenter__(self) -> Self:
-        """Open the connection and return the transport."""
+        """Open the connection and return this transport for an `async with` block.
+
+        Returns:
+            Self: The WebSocketTransport instance after connecting to the
+                Stream Deck WebSocket server.
+        """
         await self.start()
         return self
 

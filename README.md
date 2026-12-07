@@ -403,6 +403,14 @@ class MyCustomEventListener(EventListener):
 ```
 
 Listeners run as asyncio tasks, so their I/O must not block the event loop.
+
+An ordinary exception ends only the failing listener. A listener can raise
+`StopStreaming` (from `streamdeck.event_listener`) to request graceful plugin
+shutdown, or `FatalStreamError` to signal that the entire event stream must
+fail. The first terminal signal read from the merged queue determines the
+outcome; earlier queued messages are delivered first. A normal Stream Deck
+WebSocket closure requests graceful shutdown, while abnormal receive failures
+propagate as `FatalStreamError` with the original exception as its cause.
 `stop()` should be safe after partial startup and release resources even when
 `listen()` is waiting for input.
 

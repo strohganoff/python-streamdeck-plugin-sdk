@@ -1,6 +1,7 @@
 """Verify plugin manager registration, dispatch, and cleanup with mocked dependencies."""
 
 import asyncio
+import sys
 from collections.abc import AsyncIterator, Callable
 from unittest.mock import Mock, call
 
@@ -15,6 +16,10 @@ from streamdeck.models.events import (  # , event_adapter
     EventBase,
 )
 from streamdeck.websocket import WebSocketEventListener
+
+
+if sys.version_info < (3, 11):
+    from exceptiongroup import ExceptionGroup
 
 
 def test_plugin_manager_register_action(plugin_manager: PluginManager) -> None:
@@ -218,3 +223,44 @@ def test_plugin_manager_does_not_start_listeners_if_connection_fails(
     patch_event_listener_manager.__aenter__.assert_not_awaited()
     patch_event_listener_manager.stop.assert_not_awaited()
     patch_websocket_transport.__aexit__.assert_not_awaited()
+
+
+def test_plugin_manager_groups_processing_and_listener_cleanup_failures(
+    mock_event_listener_manager_with_fake_events: tuple[Mock, list[EventBase]],
+    patch_websocket_transport: Mock,
+    plugin_manager_factory: Callable[[], PluginManager],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Preserve processor failures and stop listeners before closing the transport."""
+    listener_manager, _ = mock_event_listener_manager_with_fake_events
+    plugin_manager = plugin_manager_factory()
+    dispatch_error = RuntimeError("dispatch failed")
+    cleanup_error = RuntimeError("listener cleanup failed")
+    calls: list[str] = []
+
+    async def fail_dispatch(_event: EventBase) -> None:
+        raise dispatch_error
+
+    async def stop_listeners() -> None:
+        calls.append("stop listeners")
+        raise cleanup_error
+
+    async def close_transport(*args: object) -> None:
+        calls.append("close transport")
+
+    monkeypatch.setattr(plugin_manager, "_dispatch_event", fail_dispatch)
+    listener_manager.stop.side_effect = stop_listeners
+    patch_websocket_transport.__aexit__.side_effect = close_transport
+
+    with pytest.raises(
+        ExceptionGroup, match="Event listener execution and cleanup both failed"
+    ) as caught:
+        asyncio.run(plugin_manager.run())
+
+    processing, cleanup = caught.value.exceptions
+    assert isinstance(processing, ExceptionGroup)
+    assert processing.exceptions == (dispatch_error,)
+    assert cleanup is cleanup_error
+    assert calls == ["stop listeners", "close transport"]
+    listener_manager.stop.assert_awaited_once()
+    patch_websocket_transport.__aexit__.assert_awaited_once()

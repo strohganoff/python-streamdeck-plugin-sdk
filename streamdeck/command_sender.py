@@ -25,7 +25,12 @@ logger = getLogger("streamdeck.command_sender")
 
 
 class StreamDeckCommandSender:
-    """Send Stream Deck commands and await correlated response events."""
+    """Build Stream Deck command messages and send them through the request broker.
+
+    The broker forwards messages through the active WebSocket transport and
+    can correlate settings response events with outstanding requests. Settings
+    getters can optionally await their response before returning.
+    """
 
     def __init__(self, request_broker: RequestBroker, plugin_registration_uuid: str):
         self._request_broker = request_broker

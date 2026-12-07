@@ -11,13 +11,12 @@ if TYPE_CHECKING:
     from pydantic import JsonValue
 
     from streamdeck.types import (
-        ActionInstanceUUIDStr,
-        ActionUUIDStr,
-        DeviceUUIDStr,
+        ActionIdStr,
+        ActionInstanceIdStr,
+        DeviceIdStr,
         EventNameStr,
         PluginDefinedData,
     )
-
 
 
 logger = getLogger("streamdeck.command_sender")
@@ -42,7 +41,7 @@ class StreamDeckCommandSender:
             **kwargs,
         })
 
-    async def set_settings(self, context: ActionInstanceUUIDStr, payload: PluginDefinedData) -> None:
+    async def set_settings(self, context: ActionInstanceIdStr, payload: PluginDefinedData) -> None:
         await self._send_event(
             event="setSettings",
             context=context,
@@ -133,7 +132,7 @@ class StreamDeckCommandSender:
             },
         )
 
-    async def set_feedback(self, context: ActionInstanceUUIDStr, payload: PluginDefinedData) -> None:
+    async def set_feedback(self, context: ActionInstanceIdStr, payload: PluginDefinedData) -> None:
         """Set's the feedback of an existing layout associated with an action instance.
 
         Args:
@@ -146,7 +145,7 @@ class StreamDeckCommandSender:
             payload=payload,
         )
 
-    async def set_feedback_layout(self, context: ActionInstanceUUIDStr, layout: str) -> None:
+    async def set_feedback_layout(self, context: ActionInstanceIdStr, layout: str) -> None:
         """Sets the layout associated with an action instance.
 
         Args:
@@ -161,7 +160,7 @@ class StreamDeckCommandSender:
 
     async def set_trigger_description(
         self,
-        context: ActionInstanceUUIDStr,
+        context: ActionInstanceIdStr,
         rotate: str | None = None,
         push: str | None = None,
         touch: str | None = None,
@@ -198,21 +197,21 @@ class StreamDeckCommandSender:
             },
         )
 
-    async def show_alert(self, context: ActionInstanceUUIDStr) -> None:
+    async def show_alert(self, context: ActionInstanceIdStr) -> None:
         """Temporarily show an alert icon on the image displayed by an instance of an action."""
         await self._send_event(
             event="showAlert",
             context=context,
         )
 
-    async def show_ok(self, context: ActionInstanceUUIDStr) -> None:
+    async def show_ok(self, context: ActionInstanceIdStr) -> None:
         """Temporarily show an OK checkmark icon on the image displayed by an instance of an action."""
         await self._send_event(
             event="showOk",
             context=context,
         )
 
-    async def set_state(self, context: ActionInstanceUUIDStr, state: int) -> None:
+    async def set_state(self, context: ActionInstanceIdStr, state: int) -> None:
         await self._send_event(
             event="setState",
             context=context,
@@ -221,8 +220,8 @@ class StreamDeckCommandSender:
 
     async def switch_to_profile(
         self,
-        context: ActionInstanceUUIDStr,
-        device: DeviceUUIDStr,
+        context: ActionInstanceIdStr,
+        device: DeviceIdStr,
         profile: str | None = None,
         page: int = 0,
     ) -> None:
@@ -255,7 +254,7 @@ class StreamDeckCommandSender:
         )
 
     async def send_to_property_inspector(
-        self, context: ActionInstanceUUIDStr, payload: PluginDefinedData
+        self, context: ActionInstanceIdStr, payload: PluginDefinedData
     ) -> None:
         await self._send_event(
             event="sendToPropertyInspector",
@@ -264,7 +263,7 @@ class StreamDeckCommandSender:
         )
 
     async def send_to_plugin(
-        self, context: ActionInstanceUUIDStr, action: ActionUUIDStr, payload: PluginDefinedData
+        self, context: ActionInstanceIdStr, action: ActionIdStr, payload: PluginDefinedData
     ) -> None:
         """Send a payload to another plugin.
 

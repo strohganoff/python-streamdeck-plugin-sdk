@@ -1,3 +1,5 @@
+"""Model dial presses, releases, and rotation events for encoder actions."""
+
 from __future__ import annotations
 
 from typing import Literal

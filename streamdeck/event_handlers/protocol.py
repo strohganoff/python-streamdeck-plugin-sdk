@@ -1,3 +1,5 @@
+"""Define handler callable contracts, registration decorators, and signature validation."""
+
 from __future__ import annotations
 
 import inspect
@@ -44,7 +46,9 @@ class EventHandlerDecorator(Protocol):
         self,
         func: EventHandlerFunc[EventModel_contra, InjectableHandlerParams],
         /,
-    ) -> EventHandlerFunc[EventModel_contra, InjectableHandlerParams]: ...
+    ) -> EventHandlerFunc[EventModel_contra, InjectableHandlerParams]:
+        """Register a handler while preserving its declared callable signature."""
+        ...
 
 
 class SupportsEventHandlers(Protocol):

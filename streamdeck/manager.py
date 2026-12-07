@@ -1,3 +1,5 @@
+"""Coordinate plugin startup, event validation, handler dispatch, and runtime cleanup."""
+
 from __future__ import annotations
 
 import inspect

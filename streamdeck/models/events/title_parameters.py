@@ -1,3 +1,5 @@
+"""Model action title text, formatting parameters, and title change events."""
+
 from __future__ import annotations
 
 from typing import Annotated, Literal

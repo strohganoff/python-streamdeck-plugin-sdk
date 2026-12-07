@@ -161,7 +161,7 @@ logger = logging.getLogger("myaction")
 my_action = Action(uuid="com.example.mytestplugin.myaction")
 ```
 
-Here, the logger name "myaction" matches the last part of the UUID passed in to instantiate the Action ("com.strohganoff.mytestplugin.myaction"). 
+Here, the logger name "myaction" matches the last part of the UUID passed in to instantiate the Action ("com.strohganoff.mytestplugin.myaction").
 
 #### Configuring your own Loggers
 
@@ -442,4 +442,3 @@ The following upcoming improvements are in the works:
 ## License
 
 This project is licensed under the MIT License.
-

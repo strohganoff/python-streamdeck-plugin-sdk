@@ -1,3 +1,5 @@
+"""Verify WebSocket transport lifecycle and listener shutdown on receive errors."""
+
 from __future__ import annotations
 
 import asyncio
@@ -18,6 +20,8 @@ from streamdeck.websocket import WebSocketEventListener, WebSocketTransport
 
 
 def test_start_send_and_stop(monkeypatch: pytest.MonkeyPatch, port_number: int) -> None:
+    """Verify the transport connects, serializes and sends events, and closes."""
+
     async def scenario() -> None:
         connection = Mock()
         connection.send = AsyncMock()
@@ -41,6 +45,8 @@ def test_async_context_manager_starts_and_closes_connection(
     monkeypatch: pytest.MonkeyPatch,
     port_number: int,
 ) -> None:
+    """Verify the async context manager connects on entry and closes on exit."""
+
     async def scenario() -> None:
         connection = Mock()
         connection.close = AsyncMock()
@@ -58,21 +64,26 @@ def test_async_context_manager_starts_and_closes_connection(
 
 
 def test_listen_yields_frames_and_stops_on_connection_close(port_number: int) -> None:
+    """Verify text and binary frames are yielded before connection closure stops streaming."""
+
     async def scenario() -> None:
         client = WebSocketTransport(port_number)
         connection = Mock()
         connection.recv = AsyncMock(side_effect=["text", b"binary", ConnectionClosed(None, None)])
         client._connection = connection
         received: list[str | bytes] = []
-        with pytest.raises(StopStreaming):
+        # Preserve messages received before the listener signals shutdown.
+        with pytest.raises(StopStreaming):  # noqa: PT012
             async for message in WebSocketEventListener(client).listen():
-                received.append(message)
+                received.append(message)  # noqa: PERF401
         assert received == ["text", b"binary"]
 
     asyncio.run(scenario())
 
 
 def test_listen_translates_websocket_errors_to_stop_streaming(port_number: int) -> None:
+    """Verify WebSocket receive errors request stream-wide shutdown."""
+
     async def scenario() -> None:
         client = WebSocketTransport(port_number)
         connection = Mock()
@@ -89,6 +100,8 @@ def test_listen_translates_unexpected_receive_errors_to_stop_streaming(
     port_number: int,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
+    """Verify unexpected receive failures are logged and request stream-wide shutdown."""
+
     async def scenario() -> None:
         client = WebSocketTransport(port_number)
         connection = Mock()
@@ -106,10 +119,22 @@ def test_listen_translates_unexpected_receive_errors_to_stop_streaming(
 @pytest.mark.parametrize(
     ("error", "level", "message"),
     [
-        (ConnectionClosedOK(None, None), logging.DEBUG, "Connection was closed normally, stopping the listener."),
-        (ConnectionClosedError(None, None), logging.ERROR, "Connection was terminated with an error."),
+        (
+            ConnectionClosedOK(None, None),
+            logging.DEBUG,
+            "Connection was closed normally, stopping the listener.",
+        ),
+        (
+            ConnectionClosedError(None, None),
+            logging.ERROR,
+            "Connection was terminated with an error.",
+        ),
         (ConnectionClosed(None, None), logging.ERROR, "Connection was already closed."),
-        (WebSocketException("broken"), logging.ERROR, "Connection closed due to an unexpected WebSocket error."),
+        (
+            WebSocketException("broken"),
+            logging.ERROR,
+            "Connection closed due to an unexpected WebSocket error.",
+        ),
     ],
 )
 def test_listen_logs_websocket_exception_type(
@@ -119,6 +144,8 @@ def test_listen_logs_websocket_exception_type(
     level: int,
     message: str,
 ) -> None:
+    """Verify WebSocket exception types produce the expected log messages and levels."""
+
     async def scenario() -> None:
         client = WebSocketTransport(port_number)
         connection = Mock()

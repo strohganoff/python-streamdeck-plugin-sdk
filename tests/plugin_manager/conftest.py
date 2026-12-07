@@ -1,3 +1,5 @@
+"""Provide plugin manager factories and mocked runtime dependencies."""
+
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -29,6 +31,7 @@ def plugin_manager_factory(
     port_number: int, plugin_registration_uuid: str
 ) -> Callable[[], PluginManager]:
     """Provide a factory for constructing a manager after test patches are installed."""
+
     def _create_plugin_manager() -> PluginManager:
         return PluginManager(
             port=port_number,
@@ -89,7 +92,6 @@ def mock_command_sender(mocker: pytest_mock.MockerFixture) -> Mock:
     return mock_cmd_sender
 
 
-
 @pytest.fixture
 def patch_event_listener_manager(monkeypatch: pytest.MonkeyPatch) -> Mock:
     """Fixture that uses pytest's MonkeyPatch to mock EventListenerManager for the PluginManager run method.
@@ -106,14 +108,18 @@ def patch_event_listener_manager(monkeypatch: pytest.MonkeyPatch) -> Mock:
     mock_event_listener_manager: Mock = create_autospec(EventListenerManager, spec_set=True)
     mock_event_listener_manager.event_stream.return_value = _empty_event_stream()
 
-    monkeypatch.setattr("streamdeck.manager.EventListenerManager", (lambda *args, **kwargs: mock_event_listener_manager))
+    monkeypatch.setattr(
+        "streamdeck.manager.EventListenerManager",
+        (lambda *args, **kwargs: mock_event_listener_manager),
+    )
 
     return mock_event_listener_manager
 
 
-
 @pytest.fixture
-def mock_event_listener_manager_with_fake_events(patch_event_listener_manager: Mock) -> tuple[Mock, list[events.EventBase]]:
+def mock_event_listener_manager_with_fake_events(
+    patch_event_listener_manager: Mock,
+) -> tuple[Mock, list[events.EventBase]]:
     """Fixture that mocks the EventListenerManager and provides a list of fake event messages yielded by the mock manager.
 
     Returns:

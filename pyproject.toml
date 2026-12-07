@@ -180,9 +180,14 @@ packaging = [
             "ANN204",    # Allow special methods, including __init__, without return annotations.
             "B024",      # Allow ABC subclasses without abstract methods or properties.
             "E501",      # Do not enforce line length in the linter; the formatter uses line-length.
+            "EM101",     # Allow inline exception messages.
+            "EM102",     # Allow formatted inline exception messages.
+            "ERA001",    # Temporarily allow commented-out code; revisit after cleanup.
+            "FIX002",    # Allow TODO comments for tracking future improvements.
             "ISC001",    # Avoid conflicts with Ruff formatting of single-line string concatenation.
             "TD002",     # Do not require an author in TODO comments.
             "TD003",     # Do not require an issue link in TODO comments.
+            "TRY003",    # Allow descriptive messages when raising standard exceptions.
         ]
 
         # Report these rules, but leave their fixes to manual review.
@@ -205,6 +210,21 @@ packaging = [
                 "ANN202",    # Allow private test helpers without return annotations.
                 "FBT001",    # Allow boolean-typed positional parameters in test functions.
                 "FBT002",    # Allow boolean default values for positional test parameters.
+                "LOG015",    # Allow root logger usage in tests.
+                "PLC0415",   # Allow deferred imports in tests.
+                "PLR2004",   # Allow explicit expected values in test comparisons.
+            ]
+
+            "streamdeck/types.py" = [
+                "A005",      # Preserve the SDK's qualified type-alias module.
+            ]
+
+            "streamdeck/utils/_version.py" = [
+                "LOG015",    # Allow standalone build-time logging.
+            ]
+
+            "tests/data/*" = [
+                "INP001",    # Allow test resource directories without __init__.py.
             ]
 
         [tool.ruff.lint.mccabe]

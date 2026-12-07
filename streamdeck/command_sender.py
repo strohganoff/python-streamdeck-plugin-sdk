@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable
-    from typing import Any, Literal
+    from typing import Literal
 
     from pydantic import JsonValue
 
@@ -35,7 +35,7 @@ class StreamDeckCommandSender:
         self._client = client
         self._plugin_registration_uuid = plugin_registration_uuid
 
-    async def _send_event(self, event: EventNameStr, **kwargs: Any) -> None:
+    async def _send_event(self, event: EventNameStr, **kwargs: JsonValue) -> None:
         await self._client.send_event({
             "event": event,
             **kwargs,
@@ -48,7 +48,7 @@ class StreamDeckCommandSender:
             payload=payload,
         )
 
-    async def get_settings(self, context: ActionInstanceUUIDStr) -> None:
+    async def get_settings(self, context: ActionInstanceIdStr) -> None:
         await self._send_event("getSettings", context=context)
 
     async def set_global_settings(self, payload: PluginDefinedData) -> None:
@@ -64,14 +64,14 @@ class StreamDeckCommandSender:
             context=self._plugin_registration_uuid,
         )
 
-    async def open_url(self, context: ActionInstanceUUIDStr, url: str) -> None:
+    async def open_url(self, context: ActionInstanceIdStr, url: str) -> None:
         await self._send_event(
             event="openUrl",
             context=context,
             payload={"url": url},
         )
 
-    async def log_message(self, context: ActionInstanceUUIDStr, message: str) -> None:
+    async def log_message(self, context: ActionInstanceIdStr, message: str) -> None:
         await self._send_event(
             event="logMessage",
             context=context,
@@ -80,7 +80,7 @@ class StreamDeckCommandSender:
 
     async def set_title(
         self,
-        context: ActionInstanceUUIDStr,
+        context: ActionInstanceIdStr,
         state: int | None = None,
         target: Literal["hardware", "software", "both"] | None = None,
         title: str | None = None,
@@ -102,7 +102,7 @@ class StreamDeckCommandSender:
 
     async def set_image(
         self,
-        context: ActionInstanceUUIDStr,
+        context: ActionInstanceIdStr,
         image: str,  # base64 encoded image,
         target: Literal["hardware", "software", "both"],
         state: int,
@@ -235,7 +235,7 @@ class StreamDeckCommandSender:
             page (int):  Page to show when switching to the profile; indexed from 0.
         """
         # TODO: Should validation happen that ensures the specified profile is declared in manifest.yaml?
-        payload: dict[str, str | int | None] = {}
+        payload: dict[str, JsonValue] = {}
 
         if profile is not None:
             payload = {

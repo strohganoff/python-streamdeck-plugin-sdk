@@ -3,11 +3,14 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
+
 from streamdeck.event_handlers.actions import Action, ActionBase, GlobalAction
 from streamdeck.models.events import DEFAULT_EVENT_NAMES
 
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from streamdeck.models.events import EventBase
 
 
@@ -42,7 +45,7 @@ def test_action_register_event_handler(action: ActionBase, event_name: str) -> N
         lambda event_data=None: None,
     ],
 )
-def test_action_rejects_invalid_handler_signature(action: ActionBase, handler: Any) -> None:
+def test_action_rejects_invalid_handler_signature(action: ActionBase, handler: Callable[..., None]) -> None:
     """Reject handlers that do not start with a required positional event parameter."""
     with pytest.raises(TypeError, match="Invalid event handler signature"):
         action.on("keyDown")(handler)

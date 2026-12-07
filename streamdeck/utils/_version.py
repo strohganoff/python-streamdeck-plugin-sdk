@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+from pathlib import Path
 
 
 # NOTE: A single variable is set using this function below.
@@ -43,12 +44,12 @@ def get_version() -> str:
         return "0.0.1"
 
     try:
-        with open(event_path) as f:
+        with Path(event_path).open() as f:
             event_data = json.load(f)
-    except FileNotFoundError as e:
+    except FileNotFoundError:
         logging.exception("Error reading event data from file.")
         return "0.0.1"
-    except json.JSONDecodeError as e:
+    except json.JSONDecodeError:
         logging.exception("Error parsing event data as JSON.")
         return "0.0.1"
 

@@ -1,4 +1,4 @@
-"""Model action-instance and global settings responses, including request IDs."""
+"""Model action-instance and global settings responses."""
 
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ from streamdeck.models.events.common import (
     DeviceSpecificEventMixin,
     KeypadControllerType,
     MultiActionPayloadMixin,
-    RequestCorrelationMixin,
     SettingsPayloadMixin,
     SingleActionPayloadMixin,
     StatefulActionPayloadMixin,
@@ -43,7 +42,7 @@ class MultiActionSettingsPayload(
     """
 
 
-class DidReceiveSettings(EventBase[Literal["didReceiveSettings"]], RequestCorrelationMixin, ActionInstancePayloadEventMixin[CardinalityDiscriminated[SingleActionSettingsPayload, MultiActionSettingsPayload]], DeviceSpecificEventMixin):  # fmt: skip
+class DidReceiveSettings(EventBase[Literal["didReceiveSettings"]], ActionInstancePayloadEventMixin[CardinalityDiscriminated[SingleActionSettingsPayload, MultiActionSettingsPayload]], DeviceSpecificEventMixin):  # fmt: skip
     """Occurs when the settings associated with an action instance are requested, or when the the settings were updated by the property inspector."""
 
     payload: CardinalityDiscriminated[SingleActionSettingsPayload, MultiActionSettingsPayload]
@@ -57,8 +56,7 @@ class GlobalSettingsPayload(ConfiguredBaseModel, SettingsPayloadMixin):
     """Additional information about the didReceiveGlobalSettings event that occurred."""
 
 
-# Keep the generic base on one line for Pydantic docstring extraction on Python 3.10/3.11.
-class DidReceiveGlobalSettings(EventBase[Literal["didReceiveGlobalSettings"]], RequestCorrelationMixin):  # fmt: skip
+class DidReceiveGlobalSettings(EventBase[Literal["didReceiveGlobalSettings"]]):
     """Occurs when the plugin receives the global settings from the Stream Deck."""
 
     payload: GlobalSettingsPayload

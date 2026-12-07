@@ -1,19 +1,17 @@
-"""Build outbound Stream Deck commands and optionally await settings responses."""
+"""Build outbound Stream Deck commands."""
 
 from __future__ import annotations
 
 from logging import getLogger
-from typing import TYPE_CHECKING, overload
-
-from streamdeck.models.events.settings import DidReceiveGlobalSettings, DidReceiveSettings
+from typing import TYPE_CHECKING, Protocol
 
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable
     from typing import Literal
 
     from pydantic import JsonValue
 
-    from streamdeck.request_broker import RequestBroker
     from streamdeck.types import (
         ActionIdStr,
         ActionInstanceIdStr,
@@ -26,31 +24,32 @@ if TYPE_CHECKING:
 logger = getLogger("streamdeck.command_sender")
 
 
+class AsyncEventSender(Protocol):
+    """Narrow async capability required by the command sender."""
+
+    def send_event(self, data: dict[str, JsonValue]) -> Awaitable[None]:
+        """Send a JSON-compatible command through the active connection."""
+        ...
+
+
 class StreamDeckCommandSender:
-    """Build Stream Deck command messages and send them through the request broker.
+    """Class for sending command event messages to the Stream Deck software through a WebSocket client."""
 
-    The broker forwards messages through the active WebSocket transport and
-    can correlate settings response events with outstanding requests. Settings
-    getters can optionally await their response before returning.
-    """
-
-    def __init__(self, request_broker: RequestBroker, plugin_registration_uuid: str):
+    def __init__(self, client: AsyncEventSender, plugin_registration_uuid: str):
         """Initialize the command sender for a registered plugin.
 
         Args:
-            request_broker: Broker used to send commands and correlate responses.
+            client: Async sender for outbound commands.
             plugin_registration_uuid: Registration ID supplied by Stream Deck.
         """
-        self._request_broker = request_broker
+        self._client = client
         self._plugin_registration_uuid = plugin_registration_uuid
 
     async def _send_event(self, event: EventNameStr, **kwargs: JsonValue) -> None:
-        await self._request_broker.send_event(
-            {
-                "event": event,
-                **kwargs,
-            }
-        )
+        await self._client.send_event({
+            "event": event,
+            **kwargs,
+        })
 
     async def set_settings(self, context: ActionInstanceIdStr, payload: PluginDefinedData) -> None:
         """Send settings for a specific action instance.
@@ -65,65 +64,13 @@ class StreamDeckCommandSender:
             payload=payload,
         )
 
-    @overload
-    async def get_settings(
-        self,
-        context: ActionInstanceIdStr,
-        *,
-        wait_for_response: Literal[True],
-        timeout: float | None = 5.0,
-    ) -> DidReceiveSettings: ...
-
-    @overload
-    async def get_settings(
-        self,
-        context: ActionInstanceIdStr,
-        *,
-        wait_for_response: Literal[False] = False,
-        timeout: float | None = 5.0,
-    ) -> None: ...
-
-    @overload
-    async def get_settings(
-        self,
-        context: ActionInstanceIdStr,
-        *,
-        wait_for_response: bool,
-        timeout: float | None = 5.0,
-    ) -> DidReceiveSettings | None: ...
-
-    async def get_settings(
-        self,
-        context: ActionInstanceIdStr,
-        *,
-        wait_for_response: bool = False,
-        timeout: float | None = 5.0,
-    ) -> DidReceiveSettings | None:
+    async def get_settings(self, context: ActionInstanceIdStr) -> None:
         """Request the settings associated with an action instance.
 
         Args:
             context: Identifier of the action instance whose settings are requested.
-            wait_for_response: Whether to wait for the matching settings event.
-            timeout: Response deadline in seconds after sending the command; None
-                disables the deadline. Ignored when not waiting for a response.
-
-        Returns:
-            The matching DidReceiveSettings event when waiting, otherwise None.
-
-        Raises:
-            ValueError: If waiting with a nonpositive timeout.
-            TimeoutError: If the matching response does not arrive before the deadline.
         """
-        if not wait_for_response:
-            await self._send_event("getSettings", context=context)
-            return None
-
-        return await self._request_broker.request(
-            response_type=DidReceiveSettings,
-            context=context,
-            timeout=timeout,
-            command={"event": "getSettings", "context": context},
-        )
+        await self._send_event("getSettings", context=context)
 
     async def set_global_settings(self, payload: PluginDefinedData) -> None:
         """Send global settings for the registered plugin.
@@ -137,65 +84,11 @@ class StreamDeckCommandSender:
             payload=payload,
         )
 
-    @overload
-    async def get_global_settings(
-        self,
-        *,
-        wait_for_response: Literal[True],
-        timeout: float | None = 5.0,
-    ) -> DidReceiveGlobalSettings: ...
-
-    @overload
-    async def get_global_settings(
-        self,
-        *,
-        wait_for_response: Literal[False] = False,
-        timeout: float | None = 5.0,
-    ) -> None: ...
-
-    @overload
-    async def get_global_settings(
-        self,
-        *,
-        wait_for_response: bool,
-        timeout: float | None = 5.0,
-    ) -> DidReceiveGlobalSettings | None: ...
-
-    async def get_global_settings(
-        self,
-        *,
-        wait_for_response: bool = False,
-        timeout: float | None = 5.0,
-    ) -> DidReceiveGlobalSettings | None:
-        """Request the global settings of the registered plugin.
-
-        Args:
-            wait_for_response: Whether to wait for the matching settings event.
-            timeout: Response deadline in seconds after sending the command; None
-                disables the deadline. Ignored when not waiting for a response.
-
-        Returns:
-            The matching DidReceiveGlobalSettings event when waiting, otherwise None.
-
-        Raises:
-            ValueError: If waiting with a nonpositive timeout.
-            TimeoutError: If the matching response does not arrive before the deadline.
-        """
-        if not wait_for_response:
-            await self._send_event(
-                "getGlobalSettings",
-                context=self._plugin_registration_uuid,
-            )
-            return None
-
-        return await self._request_broker.request(
-            response_type=DidReceiveGlobalSettings,
-            context=None,
-            timeout=timeout,
-            command={
-                "event": "getGlobalSettings",
-                "context": self._plugin_registration_uuid,
-            },
+    async def get_global_settings(self) -> None:
+        """Request the global settings of the registered plugin."""
+        await self._send_event(
+            "getGlobalSettings",
+            context=self._plugin_registration_uuid,
         )
 
     async def open_url(self, context: ActionInstanceIdStr, url: str) -> None:

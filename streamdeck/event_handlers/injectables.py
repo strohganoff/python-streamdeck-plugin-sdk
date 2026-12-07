@@ -125,7 +125,10 @@ class InjectableHandlerParamStore:
             if name in handler_signature.parameters
         }
         for name, parameter in injectable_parameters.items():
-            if parameter.kind not in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY):
+            if parameter.kind not in (
+                inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                inspect.Parameter.KEYWORD_ONLY,
+            ):
                 msg = f"Invalid event handler signature for {handler!r}: {name!r} must accept a keyword argument"
                 raise TypeError(msg)
 

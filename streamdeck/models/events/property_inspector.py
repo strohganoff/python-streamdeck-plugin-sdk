@@ -12,7 +12,9 @@ from streamdeck.models.events.common import (
 from streamdeck.types import PluginDefinedData  # noqa: TC001
 
 
-class DidReceivePropertyInspectorMessage(EventBase[Literal["sendToPlugin"]], ActionInstanceEventMixin):
+class DidReceivePropertyInspectorMessage(
+    EventBase[Literal["sendToPlugin"]], ActionInstanceEventMixin
+):
     """Occurs when a message was received from the UI."""
 
     payload: PluginDefinedData

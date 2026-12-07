@@ -37,7 +37,11 @@ def test_get_event_handlers_no_handlers() -> None:
     registry.register(action)
 
     fake_event_data: events.DialUp = DialUpEventFactory.build()
-    handlers = list(registry.get_event_handlers(event_name=fake_event_data.event, event_action_uuid=fake_event_data.action))
+    handlers = list(
+        registry.get_event_handlers(
+            event_name=fake_event_data.event, event_action_uuid=fake_event_data.action
+        )
+    )
     assert len(handlers) == 0
 
 
@@ -53,7 +57,11 @@ def test_get_event_handlers_with_handlers() -> None:
     registry.register(action)
 
     fake_event_data: events.DialDown = DialDownEventFactory.build(action=action.uuid)
-    handlers = list(registry.get_event_handlers(event_name=fake_event_data.event, event_action_uuid=fake_event_data.action))
+    handlers = list(
+        registry.get_event_handlers(
+            event_name=fake_event_data.event, event_action_uuid=fake_event_data.action
+        )
+    )
     # handlers = list(registry.get_event_handlers("dialDown"))
     assert len(handlers) == 1
     assert handlers[0] == dial_down_handler

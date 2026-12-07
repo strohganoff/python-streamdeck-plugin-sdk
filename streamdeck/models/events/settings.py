@@ -57,7 +57,9 @@ class GlobalSettingsPayload(ConfiguredBaseModel, SettingsPayloadMixin):
     """Additional information about the didReceiveGlobalSettings event that occurred."""
 
 
-class DidReceiveGlobalSettings(EventBase[Literal["didReceiveGlobalSettings"]], RequestCorrelationMixin):
+class DidReceiveGlobalSettings(
+    EventBase[Literal["didReceiveGlobalSettings"]], RequestCorrelationMixin
+):
     """Occurs when the plugin receives the global settings from the Stream Deck."""
 
     payload: GlobalSettingsPayload

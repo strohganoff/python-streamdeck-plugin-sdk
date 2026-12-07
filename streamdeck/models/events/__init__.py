@@ -6,6 +6,7 @@ be created by the plugin developer and listened for in the same way.
 
 The events are organized into the same categories as the Stream Deck SDK documentation defines them.
 """
+
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -32,7 +33,6 @@ if TYPE_CHECKING:
     from typing import Final
 
     from streamdeck.types import EventNameStr
-
 
 
 DEFAULT_EVENT_MODELS: Final[list[type[EventBase]]] = [
@@ -69,7 +69,6 @@ def _get_default_event_names() -> set[EventNameStr]:
 
 
 DEFAULT_EVENT_NAMES: Final[set[EventNameStr]] = _get_default_event_names()
-
 
 
 __all__ = [

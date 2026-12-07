@@ -4,6 +4,7 @@ The module includes functions to set up loggers that write logs to either the ce
 or to the installed plugin's local code directory. Each logger is configured with both a stream handler for console output and a
 rotating file handler to manage log file sizes.
 """
+
 import logging
 from logging.handlers import RotatingFileHandler
 from pathlib import Path

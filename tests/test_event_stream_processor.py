@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 
 def test_processor_reads_ahead_and_dispatches_in_order() -> None:
     """Verify routing reads ahead while handlers still dispatch events in order."""
+
     async def scenario() -> None:
         first, second = KeyDownEventFactory.batch(2)
         source_drained = asyncio.Event()
@@ -50,6 +51,7 @@ def test_processor_reads_ahead_and_dispatches_in_order() -> None:
 
 def test_dispatch_failure_closes_the_event_source() -> None:
     """Verify a dispatch failure closes the async event source."""
+
     async def scenario() -> None:
         error = RuntimeError("dispatch failed")
         source_closed = asyncio.Event()

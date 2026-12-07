@@ -1,5 +1,3 @@
-"""Coordinate plugin startup, event validation, handler dispatch, and runtime cleanup."""
-
 from __future__ import annotations
 
 import inspect
@@ -18,6 +16,7 @@ from streamdeck.event_listener import EventListener, EventListenerManager
 from streamdeck.event_stream_processor import EventStreamProcessor
 from streamdeck.models.events.adapter import EventAdapter
 from streamdeck.models.events.common import ActionInstanceEventMixin
+from streamdeck.request_broker import RequestBroker
 from streamdeck.utils.logging import configure_streamdeck_logger
 from streamdeck.websocket import WebSocketEventListener, WebSocketTransport
 
@@ -35,9 +34,9 @@ if TYPE_CHECKING:
     from streamdeck.models.events import EventBase
 
 
+
 # TODO: Fix this up to push to a log in the apropos directory and filename.
 logger = getLogger("streamdeck.manager")
-
 
 class PluginManager:
     """Manages plugin actions and communicates with a WebSocket server to handle events."""
@@ -47,9 +46,7 @@ class PluginManager:
         port: int,
         plugin_uuid: str,
         plugin_registration_uuid: str,  # Passed in by Streamdeck to the entry-point script. should we compare what's in the manifest.json file?
-        register_event: Literal[
-            "registerPlugin"
-        ],  # Passed in by Streamdeck to the entry-point script. Will this always be "registerPlugin"?
+        register_event: Literal["registerPlugin"],  # Passed in by Streamdeck to the entry-point script. Will this always be "registerPlugin"?
     ):
         """Initialize a PluginManager instance.
 
@@ -97,9 +94,7 @@ class PluginManager:
         self._ensure_catalog_has_valid_events(action)
 
         # Next, configure a logger for the action, giving it the last part of its uuid as name (if it has one).
-        action_component_name = (
-            action.uuid.split(".")[-1] if isinstance(action, Action) else "global"
-        )
+        action_component_name = action.uuid.split(".")[-1] if isinstance(action, Action) else "global"
         configure_streamdeck_logger(name=action_component_name, plugin_uuid=self.uuid)
 
         self._handlers_registry.register(action)
@@ -177,12 +172,8 @@ class PluginManager:
         """
         # If the event is action-specific, we'll pass the action's uuid to the handler to ensure only the correct action is triggered.
         event_action_uuid = event.action if isinstance(event, ActionInstanceEventMixin) else None
-        for event_handler in self._handlers_registry.get_event_handlers(
-            event_name=event.event, event_action_uuid=event_action_uuid
-        ):
-            injected_params = self._injectable_handler_param_store.resolve_for_handler(
-                event_handler, event
-            )
+        for event_handler in self._handlers_registry.get_event_handlers(event_name=event.event, event_action_uuid=event_action_uuid):
+            injected_params = self._injectable_handler_param_store.resolve_for_handler(event_handler, event)
             # TODO: from action-instance event occurrences, save metadata to the action's properties.
 
             result = event_handler(event, **injected_params)
@@ -200,9 +191,8 @@ class PluginManager:
             ExceptionGroup: If event processing or runtime cleanup fails.
         """
         transport = WebSocketTransport(port=self._port)
-        command_sender = StreamDeckCommandSender(
-            transport, plugin_registration_uuid=self._registration_uuid
-        )
+        request_broker = RequestBroker(transport)
+        command_sender = StreamDeckCommandSender(request_broker, plugin_registration_uuid=self._registration_uuid)
         self._injectable_handler_param_store.register(
             "command_sender",
             lambda _event_data: command_sender,
@@ -219,6 +209,7 @@ class PluginManager:
                 await command_sender.send_action_registration(register_event=self._register_event)
 
                 await EventStreamProcessor(
+                    request_broker=request_broker,
                     dispatch=self._dispatch_event,
                 ).run(self._stream_event_data())
 
@@ -227,6 +218,9 @@ class PluginManager:
             primary_error = exc
             raise
         finally:
+            request_broker.fail_all(
+                RuntimeError("The plugin runtime stopped before the request completed.")
+            )
             try:
                 await self._event_listener_manager.stop()
             except BaseException as cleanup_error:

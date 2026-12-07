@@ -1,5 +1,3 @@
-"""Provide plugin manager factories and mocked runtime dependencies."""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -9,7 +7,7 @@ import pytest
 
 from streamdeck.event_listener import EventListenerManager
 from streamdeck.manager import PluginManager
-from streamdeck.websocket import WebSocketClient
+from streamdeck.websocket import WebSocketTransport
 from tests.test_utils.fake_event_factories import KeyDownEventFactory
 
 
@@ -31,7 +29,6 @@ def plugin_manager_factory(
     port_number: int, plugin_registration_uuid: str
 ) -> Callable[[], PluginManager]:
     """Provide a factory for constructing a manager after test patches are installed."""
-
     def _create_plugin_manager() -> PluginManager:
         return PluginManager(
             port=port_number,
@@ -56,27 +53,13 @@ def mock_streamdeck_logger(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def patch_websocket_client(monkeypatch: pytest.MonkeyPatch) -> Mock:
-    """Fixture that uses pytest's MonkeyPatch to mock WebSocketClient for the PluginManager run method.
-
-    The mocked WebSocketClient can be given fake event messages to yield when listen() is called:
-      ```patch_websocket_client.listen.return_value = [fake_event_json1, fake_event_json2, ...]```
-
-    Args:
-        monkeypatch: pytest's monkeypatch fixture.
-
-    Returns:
-        Mock: Mocked instance of WebSocketClient
-    """
-    mock_websocket_client: Mock = create_autospec(WebSocketClient, spec_set=True)
-    mock_websocket_client.__aenter__.return_value = mock_websocket_client
-    mock_websocket_client.__aexit__.return_value = False
-
-    monkeypatch.setattr(
-        "streamdeck.manager.WebSocketClient", lambda *args, **kwargs: mock_websocket_client
-    )
-
-    return mock_websocket_client
+def patch_websocket_transport(monkeypatch: pytest.MonkeyPatch) -> Mock:
+    """Provide the manager with a transport that performs no network I/O."""
+    transport: Mock = create_autospec(WebSocketTransport, spec_set=True)
+    transport.__aenter__.return_value = transport
+    transport.__aexit__.return_value = False
+    monkeypatch.setattr("streamdeck.manager.WebSocketTransport", lambda *args, **kwargs: transport)
+    return transport
 
 
 @pytest.fixture
@@ -95,6 +78,7 @@ def mock_command_sender(mocker: pytest_mock.MockerFixture) -> Mock:
     return mock_cmd_sender
 
 
+
 @pytest.fixture
 def patch_event_listener_manager(monkeypatch: pytest.MonkeyPatch) -> Mock:
     """Fixture that uses pytest's MonkeyPatch to mock EventListenerManager for the PluginManager run method.
@@ -111,18 +95,14 @@ def patch_event_listener_manager(monkeypatch: pytest.MonkeyPatch) -> Mock:
     mock_event_listener_manager: Mock = create_autospec(EventListenerManager, spec_set=True)
     mock_event_listener_manager.event_stream.return_value = _empty_event_stream()
 
-    monkeypatch.setattr(
-        "streamdeck.manager.EventListenerManager",
-        (lambda *args, **kwargs: mock_event_listener_manager),
-    )
+    monkeypatch.setattr("streamdeck.manager.EventListenerManager", (lambda *args, **kwargs: mock_event_listener_manager))
 
     return mock_event_listener_manager
 
 
+
 @pytest.fixture
-def mock_event_listener_manager_with_fake_events(
-    patch_event_listener_manager: Mock,
-) -> tuple[Mock, list[events.EventBase]]:
+def mock_event_listener_manager_with_fake_events(patch_event_listener_manager: Mock) -> tuple[Mock, list[events.EventBase]]:
     """Fixture that mocks the EventListenerManager and provides a list of fake event messages yielded by the mock manager.
 
     Returns:

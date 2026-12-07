@@ -87,7 +87,9 @@ class WebSocketTransport:
         try:
             self._connection = await connect(uri=f"ws://localhost:{self._port}")
         except ConnectionRefusedError:
-            logger.exception("Failed to connect to the WebSocket server. Make sure Stream Deck is running.")
+            logger.exception(
+                "Failed to connect to the WebSocket server. Make sure Stream Deck is running."
+            )
             raise
 
     async def stop(self) -> None:
@@ -162,7 +164,9 @@ class WebSocketEventListener(EventListener):
 
             raise StopStreaming from None
         except Exception:
-            logger.exception("Unexpected error while receiving from Stream Deck; stopping the runtime.")
+            logger.exception(
+                "Unexpected error while receiving from Stream Deck; stopping the runtime."
+            )
             raise StopStreaming from None
 
     async def stop(self) -> None:

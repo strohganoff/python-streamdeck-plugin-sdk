@@ -14,6 +14,7 @@ the client's async context manager.
 from __future__ import annotations
 
 import json
+import sys
 from logging import getLogger
 from typing import TYPE_CHECKING
 
@@ -27,6 +28,10 @@ from websockets.exceptions import (
 
 from streamdeck.event_listener import EventListener, StopStreaming
 from streamdeck.models.events import DEFAULT_EVENT_MODELS
+
+
+if sys.version_info < (3, 11):
+    from exceptiongroup import ExceptionGroup
 
 
 if TYPE_CHECKING:
@@ -124,15 +129,23 @@ class WebSocketClient(EventListener):
         exc_type: type[BaseException] | None,
         exc_val: BaseException | None,
         exc_tb: TracebackType | None,
-    ) -> bool:
-        """Close the connection, preserving any exception from the block."""
+    ) -> None:
+        """Close the connection, preserving failures from the managed scope.
+
+        Raises:
+            ExceptionGroup: If the managed scope and connection cleanup both fail.
+        """
         try:
             await self.stop()
-        except BaseException:
+        except Exception as cleanup_error:
             if exc_val is None:
                 raise
+            if isinstance(exc_val, Exception):
+                raise ExceptionGroup(
+                    "WebSocket execution and cleanup both failed",
+                    [exc_val, cleanup_error],
+                ) from None
             logger.exception(
-                "Failed to close WebSocket while handling %s",
-                exc_type.__name__ if exc_type is not None else "an exception",
+                "WebSocket cleanup failed while preserving %s",
+                type(exc_val).__name__,
             )
-        return False

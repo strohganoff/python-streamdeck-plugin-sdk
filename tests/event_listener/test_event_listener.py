@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from contextlib import suppress
 from typing import TYPE_CHECKING, ClassVar, cast
 
@@ -10,6 +11,10 @@ import pytest
 
 from streamdeck.event_listener import EventListener, EventListenerManager, StopStreaming
 from streamdeck.models.events import ApplicationDidLaunch, EventBase
+
+
+if sys.version_info < (3, 11):
+    from exceptiongroup import ExceptionGroup
 
 
 if TYPE_CHECKING:
@@ -183,8 +188,8 @@ def test_event_stream_groups_multiple_listener_cleanup_errors() -> None:
     asyncio.run(scenario())
 
 
-def test_event_stream_error_is_preserved_when_cleanup_fails() -> None:
-    """Verify an invalid queue item remains the primary error when cleanup fails."""
+def test_event_stream_error_is_grouped_when_cleanup_fails() -> None:
+    """Verify an invalid queue item and cleanup failures are both preserved."""
 
     class FailingStopListener(ListListener):
         async def stop(self) -> None:
@@ -196,9 +201,15 @@ def test_event_stream_error_is_preserved_when_cleanup_fails() -> None:
         manager.add_listener(FailingStopListener([]))
         manager._event_queue.put_nowait(cast("str", 123))
 
-        with pytest.raises(TypeError, match="Unexpected event queue item"):
+        with pytest.raises(ExceptionGroup, match="Event listener execution and cleanup both failed") as caught:
             async for _ in manager.event_stream():
                 pass
+
+        primary, cleanup = caught.value.exceptions
+        assert isinstance(primary, TypeError)
+        assert "Unexpected event queue item" in str(primary)
+        assert isinstance(cleanup, ExceptionGroup)
+        assert [str(error) for error in cleanup.exceptions] == ["cleanup failed", "cleanup failed"]
 
     asyncio.run(scenario())
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import inspect
-from contextlib import aclosing
+from contextlib import AsyncExitStack, aclosing
 from logging import getLogger
 from typing import TYPE_CHECKING
 
@@ -112,13 +112,14 @@ class PluginManager:
                 event_name,
             )
 
-    def register_event_listener(self, listener: EventListener) -> None:
+    def register_event_listener(self, listener: EventListener, *, manage_cleanup: bool = True) -> None:
         """Register an event listener with the PluginManager, and add its event models to the event adapter.
 
         Args:
             listener (EventListener): The event listener to register.
+            manage_cleanup: Whether the listener manager owns the listener's stop hook.
         """
-        self._event_listener_manager.add_listener(listener)
+        self._event_listener_manager.add_listener(listener, manage_cleanup=manage_cleanup)
 
         for event_model in listener.event_models:
             self._event_adapter.add_model(event_model)
@@ -192,7 +193,7 @@ class PluginManager:
 
         Raises:
             TypeError: If a registered handler requires a parameter with no stored injectable value.
-            ExceptionGroup: If one or more ordinary event listener cleanup operations fail.
+            ExceptionGroup: If ordinary runtime and cleanup failures occur together, or listener cleanup fails.
         """
         client = WebSocketClient(port=self._port)
         command_sender = StreamDeckCommandSender(
@@ -205,25 +206,20 @@ class PluginManager:
         )
         self._validate_registered_handler_signatures()
 
-        primary_error: BaseException | None = None
-        try:
+        async with AsyncExitStack() as startup:
+            # Preserve cleanup of pre-registered listeners if connection or
+            # registration fails before the listener lifecycle can begin.
+            startup.push_async_exit(self._event_listener_manager.__aexit__)
             async with client:
-                # Register the WebSocketClient as an event listener, so we can receive Stream Deck events.
-                self.register_event_listener(client)
-
+                # The client owns the connection; the manager owns its receive task.
+                self.register_event_listener(client, manage_cleanup=False)
                 await command_sender.send_action_registration(register_event=self._register_event)
 
-                async with aclosing(self._stream_event_data()) as event_data_stream:
-                    async for data in event_data_stream:
-                        await self._dispatch_event(data)
+                # Transfer cleanup responsibility to the explicit listener scope.
+                startup.pop_all()
+                async with self._event_listener_manager:
+                    async with aclosing(self._stream_event_data()) as event_data_stream:
+                        async for data in event_data_stream:
+                            await self._dispatch_event(data)
 
-                logger.info("PluginManager has stopped processing events.")
-        except BaseException as exc:
-            primary_error = exc
-            raise
-        finally:
-            try:
-                await self._event_listener_manager.stop()
-            except BaseException:
-                if primary_error is None:
-                    raise
+        logger.info("PluginManager has stopped processing events.")

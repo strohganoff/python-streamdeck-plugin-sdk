@@ -117,7 +117,9 @@ def test_plugin_manager_adds_websocket_event_listener(
 
     patch_websocket_client.__aenter__.assert_awaited_once()
     patch_websocket_client.__aexit__.assert_awaited_once()
-    patch_event_listener_manager.add_listener.assert_called_once_with(patch_websocket_client)
+    patch_event_listener_manager.add_listener.assert_called_once_with(
+        patch_websocket_client, manage_cleanup=False
+    )
 
 
 @pytest.mark.integration

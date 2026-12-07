@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, Mock, create_autospec
 
@@ -110,6 +111,10 @@ def patch_event_listener_manager(monkeypatch: pytest.MonkeyPatch) -> Mock:
     """
     mock_event_listener_manager: Mock = create_autospec(EventListenerManager, spec_set=True)
     mock_event_listener_manager.event_stream.return_value = _empty_event_stream()
+    mock_event_listener_manager.__aenter__.return_value = mock_event_listener_manager
+    mock_event_listener_manager.__aexit__.side_effect = partial(
+        EventListenerManager.__aexit__, mock_event_listener_manager
+    )
 
     monkeypatch.setattr(
         "streamdeck.manager.EventListenerManager",

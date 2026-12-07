@@ -1,3 +1,5 @@
+"""Provide plugin manager factories and mocked runtime dependencies."""
+
 from __future__ import annotations
 
 from typing import TYPE_CHECKING

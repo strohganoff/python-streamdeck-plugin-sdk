@@ -1,3 +1,5 @@
+"""Verify command sender injection and settings-response handling in plugin handlers."""
+
 from __future__ import annotations
 
 import asyncio
@@ -198,6 +200,7 @@ def test_handler_can_await_settings_before_response_dispatch(
     patch_event_listener_manager: Mock,
     plugin_manager: PluginManager,
 ) -> None:
+    """Verify a waiting handler receives its settings response before normal event dispatch."""
     async def scenario() -> None:
         key_down = KeyDownEventFactory.build()
         action = Action(key_down.action)

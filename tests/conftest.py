@@ -1,3 +1,5 @@
+"""Provide shared port and plugin registration fixtures."""
+
 import random
 import uuid
 
@@ -12,4 +14,5 @@ def port_number():
 
 @pytest.fixture
 def plugin_registration_uuid() -> str:
+    """Provide a generated plugin registration UUID string for each test."""
     return str(uuid.uuid1())

@@ -1,3 +1,5 @@
+"""Verify launch argument parsing, configuration precedence, and plugin startup."""
+
 import asyncio
 import json
 import subprocess
@@ -13,6 +15,7 @@ from streamdeck.models.launch import LaunchArguments
 
 
 def host_args(port_flag: str = "-port"):
+    """Build a valid set of Stream Deck host arguments using the selected port flag."""
     return [
         port_flag,
         "12345",
@@ -34,6 +37,7 @@ def test_host_flags_and_development_options(
     debug_flag: str,
     listener_flag: str,
 ):
+    """Verify host flags and development aliases parse into the expected launch settings."""
     launch = LaunchArguments(
         _cli_parse_args=[
             *host_args(port_flag),
@@ -62,6 +66,7 @@ def test_host_flags_and_development_options(
 
 
 def test_defaults_are_resolved_at_parse_time(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Verify launch defaults use the current directory and ignore environment settings."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PORT", "9999")
     monkeypatch.setenv("ACTION_SCRIPTS", '["does.not.exist"]')
@@ -79,6 +84,7 @@ def test_launch_sources_exclude_constructor_dotenv_and_secrets(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
+    """Verify constructor, dotenv, and secrets inputs cannot override launch CLI settings."""
     monkeypatch.chdir(tmp_path)
     (tmp_path / ".env").write_text('debug=9999\naction_scripts=["does.not.exist"]\n')
     secrets = tmp_path / "secrets"
@@ -110,6 +116,7 @@ def test_launch_sources_exclude_constructor_dotenv_and_secrets(
     ],
 )
 def test_registration_info_requires_nested_string_uuid(info: dict[str, object]):
+    """Verify registration info requires a string UUID in the nested plugin object."""
     args = host_args()
     args[-1] = json.dumps(info)
     with pytest.raises(ValidationError) as exc:
@@ -118,6 +125,7 @@ def test_registration_info_requires_nested_string_uuid(info: dict[str, object]):
 
 
 def test_registration_info_extracts_only_used_fields():
+    """Verify registration info retains only the plugin UUID used by the SDK."""
     args = host_args()
     args[-1] = json.dumps(
         {
@@ -135,6 +143,7 @@ def test_registration_info_extracts_only_used_fields():
 
 @pytest.mark.parametrize("module", ["streamdeck", "streamdeck.utils.helper_actions"])
 def test_cli_help_and_helper_import_in_fresh_process(module: str):
+    """Verify CLI help and helper imports work in a fresh Python process."""
     args = ["-m", module, "--help"] if module == "streamdeck" else ["-c", f"import {module}"]
     result = subprocess.run(  # noqa: S603
         [sys.executable, *args],
@@ -150,6 +159,7 @@ def test_cli_help_and_helper_import_in_fresh_process(module: str):
 
 
 def test_plugin_directory_rejects_a_file(tmp_path: Path):
+    """Verify the plugin directory option rejects a path to a regular file."""
     path = tmp_path / "file.txt"
     path.write_text("not a directory")
     with pytest.raises(ValidationError) as exc:
@@ -165,6 +175,7 @@ def test_invalid_launch_exits_before_startup(
     monkeypatch: pytest.MonkeyPatch,
     change: str,
 ):
+    """Verify invalid launch arguments exit with an error before plugin startup."""
     from streamdeck.__main__ import main
 
     args = host_args()
@@ -191,6 +202,7 @@ def test_invalid_launch_exits_before_startup(
 
 
 def test_help_does_not_require_host_arguments(capsys: pytest.CaptureFixture[str]):
+    """Verify launcher help is available without required host arguments."""
     with pytest.raises(SystemExit) as exc:
         LaunchArguments(_cli_parse_args=["--help"])
     assert exc.value.code == 0
@@ -204,6 +216,7 @@ def test_cli_precedence_does_not_import_invalid_toml_action(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
+    """Verify CLI action overrides prevent importing invalid TOML action modules."""
     monkeypatch.chdir(tmp_path)
     (tmp_path / "pyproject.toml").write_text(
         '[tool.streamdeck]\naction_scripts=["does.not.exist"]\n'
@@ -217,6 +230,7 @@ def test_cli_precedence_does_not_import_invalid_toml_action(
 
 
 def test_omitted_cli_actions_preserve_toml(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Verify TOML actions are retained when no CLI action override is supplied."""
     monkeypatch.chdir(tmp_path)
     (tmp_path / "pyproject.toml").write_text(
         '[tool.streamdeck]\naction_scripts=["tests.data.test_action1"]\n'
@@ -229,6 +243,7 @@ def test_omitted_cli_actions_preserve_toml(tmp_path: Path, monkeypatch: pytest.M
 def test_launcher_imports_from_plugin_directory_and_registers_listeners_first(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, explicit_args: bool
 ):
+    """Verify plugin-directory imports and listener registration before user actions."""
     import streamdeck.__main__ as entry
 
     import_dir = tmp_path / "imports"
@@ -291,6 +306,7 @@ def test_main_logs_startup_and_runtime_failures(
     caplog: pytest.LogCaptureFixture,
     phase: str,
 ):
+    """Verify startup and runtime failures are logged and re-raised unchanged."""
     import streamdeck.__main__ as entry
 
     error = RuntimeError(f"{phase} failed")
@@ -325,6 +341,7 @@ def test_run_plugin_uses_supplied_settings_without_reading_process_args(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
+    """Verify programmatic startup uses supplied settings instead of process arguments."""
     import streamdeck.__main__ as entry
 
     monkeypatch.chdir(tmp_path)

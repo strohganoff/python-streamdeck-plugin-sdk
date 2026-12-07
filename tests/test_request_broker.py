@@ -1,3 +1,5 @@
+"""Verify request correlation, timeout cleanup, and UUID response validation."""
+
 from __future__ import annotations
 
 import asyncio
@@ -18,15 +20,18 @@ if TYPE_CHECKING:
 
 
 class CustomEvent(EventBase[Literal["custom"]]):
+    """A custom event with an ID that is not a request-correlation UUID."""
     id: list[str]
 
 
 def test_ignore_custom_event_with_non_uuid_id() -> None:
+    """Verify an event with a non-UUID ID cannot resolve a pending request."""
     broker = RequestBroker(AsyncMock(spec=AsyncEventSender))
     assert not broker.resolve(CustomEvent(event="custom", id=["not a request ID"]))
 
 
 def test_timeout_raises_builtin_error_with_request_details() -> None:
+    """Verify timeout errors identify the response type and remove the pending request."""
     async def scenario() -> None:
         sender = AsyncMock(spec=AsyncEventSender)
         broker = RequestBroker(sender)

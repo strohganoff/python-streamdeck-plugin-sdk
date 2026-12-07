@@ -1,3 +1,5 @@
+"""Verify outbound Stream Deck command payloads and settings response correlation."""
+
 from __future__ import annotations
 
 import asyncio
@@ -197,6 +199,7 @@ def test_wait_for_global_settings_returns_correlated_response(
     mock_client: Mock,
     plugin_registration_uuid: str,
 ) -> None:
+    """Verify the global settings getter returns the response matched by request ID."""
     broker = RequestBroker(mock_client)
     sender = StreamDeckCommandSender(broker, plugin_registration_uuid)
 

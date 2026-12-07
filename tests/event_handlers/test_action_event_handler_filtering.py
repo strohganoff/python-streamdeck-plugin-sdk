@@ -1,3 +1,5 @@
+"""Verify event handler selection across action and global catalogs."""
+
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, cast
@@ -25,6 +27,7 @@ if TYPE_CHECKING:
 
 @pytest.fixture
 def mock_event_handler() -> Mock:
+    """Provide an autospecced mock with a valid event handler signature."""
     def dummy_handler(event_data: events.EventBase) -> None:
         """Dummy event handler function that matches the EventHandlerFunc TypeAlias."""
 
@@ -37,6 +40,7 @@ def mock_event_handler() -> Mock:
     ApplicationDidLaunchEventFactory
 ])
 def fake_event_data(request: pytest.FixtureRequest) -> events.EventBase:
+    """Build an event using the parametrized event model factory."""
     event_factory = cast("ModelFactory[events.EventBase]", request.param)
     return event_factory.build()
 
@@ -92,6 +96,7 @@ def test_global_handlers_registry_get_event_handlers_filtering(
     mock_event_handler: Mock,
     fake_event_data: events.EventBase,
 ) -> None:
+    """Verify global handlers are selected regardless of the event action identifier."""
     # Extract the action UUID from the fake event data, or use a default value
     action_uuid: str | None = fake_event_data.action if isinstance(fake_event_data, ActionInstanceEventMixin) else None
 
@@ -119,6 +124,7 @@ def test_handlers_registry_get_event_handlers_filtering(
     mock_event_handler: Mock,
     fake_event_data: events.EventBase,
 ) -> None:
+    """Verify matching action handlers are selected for action and non-action events."""
     # Extract the action UUID from the fake event data, or use a default value
     action_uuid: str | None = fake_event_data.action if isinstance(fake_event_data, ActionInstanceEventMixin) else None
 
@@ -143,6 +149,7 @@ def test_handlers_registry_get_event_handlers_filtering(
 
 
 def test_multiple_actions_filtering() -> None:
+    """Verify global and action-specific handlers are selected only for their events."""
     registry = HandlersRegistry()
     action = Action("my-fake-action-uuid-1")
     global_action = GlobalAction()

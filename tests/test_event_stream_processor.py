@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 import sys
 from typing import TYPE_CHECKING
+from unittest.mock import AsyncMock
 
 import pytest
 
 from streamdeck.event_stream_processor import EventStreamProcessor, WorkerCancelledError
+from streamdeck.request_broker import AsyncEventSender, RequestBroker
 from tests.test_utils.fake_event_factories import KeyDownEventFactory
 
 
@@ -40,7 +42,7 @@ def test_processor_reads_ahead_and_dispatches_in_order() -> None:
                 assert not handled
             handled.append(event)
 
-        await asyncio.wait_for(EventStreamProcessor(dispatch).run(events()), timeout=1)
+        await asyncio.wait_for(EventStreamProcessor(RequestBroker(AsyncMock(spec=AsyncEventSender)), dispatch).run(events()), timeout=1)
         assert handled == [first, second]
 
     asyncio.run(scenario())
@@ -64,7 +66,7 @@ def test_dispatch_failure_closes_the_event_source() -> None:
             raise error
 
         with pytest.raises(ExceptionGroup) as captured:
-            await asyncio.wait_for(EventStreamProcessor(dispatch).run(events()), timeout=1)
+            await asyncio.wait_for(EventStreamProcessor(RequestBroker(AsyncMock(spec=AsyncEventSender)), dispatch).run(events()), timeout=1)
 
         assert captured.value.exceptions == (error,)
         assert source_closed.is_set()
@@ -100,7 +102,7 @@ def test_independent_worker_cancellation_stops_processor(cancelled_worker: str) 
             finally:
                 dispatch_finished.set()
 
-        processor = EventStreamProcessor(dispatch)
+        processor = EventStreamProcessor(RequestBroker(AsyncMock(spec=AsyncEventSender)), dispatch)
         with pytest.raises(ExceptionGroup) as caught:
             await asyncio.wait_for(processor.run(events()), timeout=1)
 
@@ -135,7 +137,7 @@ def test_external_processor_cancellation_is_preserved() -> None:
             finally:
                 dispatch_finished.set()
 
-        processor = EventStreamProcessor(dispatch)
+        processor = EventStreamProcessor(RequestBroker(AsyncMock(spec=AsyncEventSender)), dispatch)
         task = asyncio.create_task(processor.run(events()))
         await asyncio.wait_for(dispatch_started.wait(), timeout=1)
         task.cancel()
@@ -169,7 +171,7 @@ def test_router_failure_cancels_dispatcher() -> None:
             finally:
                 dispatch_finished.set()
 
-        processor = EventStreamProcessor(dispatch)
+        processor = EventStreamProcessor(RequestBroker(AsyncMock(spec=AsyncEventSender)), dispatch)
         with pytest.raises(ExceptionGroup) as caught:
             await asyncio.wait_for(processor.run(events()), timeout=1)
 

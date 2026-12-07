@@ -1,5 +1,3 @@
-"""Verify outbound Stream Deck command payloads."""
-
 from __future__ import annotations
 
 import asyncio
@@ -8,6 +6,8 @@ from unittest.mock import Mock
 import pytest
 
 from streamdeck.command_sender import StreamDeckCommandSender
+from streamdeck.models.events.settings import DidReceiveGlobalSettings
+from streamdeck.request_broker import RequestBroker
 from streamdeck.websocket import WebSocketTransport
 
 
@@ -20,9 +20,7 @@ def mock_client() -> Mock:
 @pytest.fixture
 def command_sender(mock_client: Mock, plugin_registration_uuid: str) -> StreamDeckCommandSender:
     """Fixture to provide an instance of StreamDeckCommandSender with a mocked client."""
-    return StreamDeckCommandSender(
-        client=mock_client, plugin_registration_uuid=plugin_registration_uuid
-    )
+    return StreamDeckCommandSender(request_broker=RequestBroker(mock_client), plugin_registration_uuid=plugin_registration_uuid)
 
 
 @pytest.mark.parametrize(
@@ -33,25 +31,43 @@ def command_sender(mock_client: Mock, plugin_registration_uuid: str) -> StreamDe
             None,  # get_global_settings uses the command_sender's own plugin_registration_uuid attribute as the context.
             {},
             "getGlobalSettings",
-            {},
+            {}
         ),
-        ("get_settings", "fake_context", {}, "getSettings", {}),
+        (
+            "get_settings",
+            "fake_context",
+            {},
+            "getSettings",
+            {}
+        ),
         (
             "log_message",
             "fake_context",
             {"message": "fake log message..."},
             "logMessage",
-            {"payload": {"message": "fake log message..."}},
+            {"payload": {"message": "fake log message..."}}
         ),
         (
             "open_url",
             "fake_context",
             {"url": "http://example.com"},
             "openUrl",
-            {"payload": {"url": "http://example.com"}},
+            {"payload": {"url": "http://example.com"}}
         ),
-        ("show_alert", "fake_context", {}, "showAlert", {}),
-        ("show_ok", "fake_context", {}, "showOk", {}),
+        (
+            "show_alert",
+            "fake_context",
+            {},
+            "showAlert",
+            {}
+        ),
+        (
+            "show_ok",
+            "fake_context",
+            {},
+            "showOk",
+            {}
+        ),
         (
             "send_to_plugin",
             "fake_context",
@@ -97,21 +113,9 @@ def command_sender(mock_client: Mock, plugin_registration_uuid: str) -> StreamDe
         (
             "set_trigger_description",
             "fake_context",
-            {
-                "rotate": "fake rotate description",
-                "push": "fake push description",
-                "touch": "fake touch description",
-                "long_touch": "fake long touch description",
-            },
+            {"rotate": "fake rotate description", "push": "fake push description", "touch": "fake touch description", "long_touch": "fake long touch description"},
             "setTriggerDescription",
-            {
-                "payload": {
-                    "rotate": "fake rotate description",
-                    "push": "fake push description",
-                    "touch": "fake touch description",
-                    "longTouch": "fake long touch description",
-                }
-            },
+            {"payload": {"rotate": "fake rotate description", "push": "fake push description", "touch": "fake touch description", "longTouch": "fake long touch description"}},
         ),
         (
             "set_global_settings",
@@ -141,7 +145,7 @@ def command_sender(mock_client: Mock, plugin_registration_uuid: str) -> StreamDe
             "switchToProfile",
             {"device": "fake device", "payload": {"profile": "fake profile", "page": 4}},
         ),
-    ],
+    ]
 )
 def test_command_sender_methods(
     command_sender: StreamDeckCommandSender,
@@ -187,3 +191,24 @@ def test_send_action_registration_payload(
             "uuid": command_sender._plugin_registration_uuid,
         }
     )
+
+
+def test_wait_for_global_settings_returns_correlated_response(
+    mock_client: Mock,
+    plugin_registration_uuid: str,
+) -> None:
+    broker = RequestBroker(mock_client)
+    sender = StreamDeckCommandSender(broker, plugin_registration_uuid)
+
+    async def send(data: dict[str, str]) -> None:
+        assert data["event"] == "getGlobalSettings"
+        assert data["context"] == plugin_registration_uuid
+        assert broker.resolve(DidReceiveGlobalSettings.model_validate({
+            "event": "didReceiveGlobalSettings",
+            "id": data["id"],
+            "payload": {"settings": {"enabled": True}},
+        }))
+
+    mock_client.send_event.side_effect = send
+    response = asyncio.run(sender.get_global_settings(wait_for_response=True))
+    assert response.payload.settings == {"enabled": True}

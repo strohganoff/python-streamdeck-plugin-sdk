@@ -1,3 +1,5 @@
+"""Verify command sender injection and event handler parameter binding."""
+
 from __future__ import annotations
 
 import asyncio

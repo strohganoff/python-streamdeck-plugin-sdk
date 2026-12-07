@@ -1,3 +1,5 @@
+"""Polyfactory factories for constructing valid Stream Deck event models."""
+
 from polyfactory import Use
 from polyfactory.factories.pydantic_factory import ModelFactory
 
@@ -50,8 +52,10 @@ ControllerTypeFactory = Use(ModelFactory.__random__.choice, ["Keypad", "Encoder"
 
 
 class DidReceiveSettingsFactory(ModelFactory[events.DidReceiveSettings]):
+    """Build action settings response events for tests."""
 
     class SingleActionSettingsPayloadFactory(ModelFactory[SingleActionSettingsPayload]):
+        """Build settings payloads with a supported action controller type."""
         __set_as_default_factory_for_type__ = True
 
         controller = ControllerTypeFactory
@@ -67,6 +71,7 @@ class WillAppearFactory(ModelFactory[events.WillAppear]):
     """
 
     class SingleActionVisibilityPayloadFactory(ModelFactory[SingleActionVisibilityPayload]):
+        """Build visibility payloads with a supported action controller type."""
         __set_as_default_factory_for_type__ = True
 
         controller = ControllerTypeFactory

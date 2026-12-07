@@ -1,3 +1,5 @@
+"""Verify event JSON validation and registration of event models."""
+
 import json
 from typing import Literal
 

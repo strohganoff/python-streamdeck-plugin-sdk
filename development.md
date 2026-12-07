@@ -22,10 +22,46 @@ To set up the development environment for this project, follow these steps:
    cd your_package_name
    ```
 
-2. Install uv, then synchronize the locked development environment:
+2. Install uv (CI uses version 0.13.6), then synchronize the locked development environment:
    ```sh
-   uv sync --locked
+   uv sync --locked --python 3.10
    ```
+
+3. Install the pre-commit Git hook (once per clone):
+   ```sh
+   uv run --locked --python 3.10 pre-commit install
+   ```
+
+## Code quality checks
+
+Run the same checks as the Quality Checks workflow before opening a pull request:
+
+```sh
+uv run --locked --python 3.10 pre-commit run --all-files --show-diff-on-failure
+```
+
+The hooks check file hygiene, configuration syntax, workflow syntax (actionlint),
+lockfile consistency, Ruff linting and formatting, and strict Mypy typing of
+`streamdeck/`. Ruff and Mypy check the full repository/configured SDK scope,
+not just the staged Python files. They use the versions in `uv.lock` and the
+Python 3.10 environment to match the minimum supported Python version.
+
+Ruff hooks are validation-only. They never apply fixes automatically. To make
+intentional fixes and formatting changes, run:
+
+```sh
+uv run --locked --python 3.10 ruff check --fix .
+uv run --locked --python 3.10 ruff format .
+```
+
+Review and stage any edits before retrying the commit. The whitespace and
+end-of-file hooks may make small corrections and stop the commit for review.
+The first hook run needs network access to install the pinned external hooks
+and their isolated environments (including actionlint's Go toolchain if needed).
+
+The Quality Checks workflow runs independently of the `READY TO TEST` label on
+pull requests, on pushes to `main`, and on manual dispatch. The existing test
+and packaging workflow retains its separate policy and Python-version matrix.
 
 ## Running Tests
 

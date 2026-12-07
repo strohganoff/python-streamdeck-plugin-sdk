@@ -241,6 +241,7 @@ packaging = [
             lines-after-imports = 2
 
     [tool.ruff.format]
+        exclude = ["*.md", "*.markdown"]  # Keep Markdown examples independently formatted.
         preview = false
         quote-style = "double"
         indent-style = "space"

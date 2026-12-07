@@ -90,8 +90,8 @@ def test_cli_listener_modules_replace_toml_before_import(tmp_path, flag):
 
 
 def test_repeated_listener_aliases_combine_in_one_override(tmp_path):
-    from tests.data.dummy_event_listener import DummyEventListener
     from streamdeck.websocket import WebSocketEventListener
+    from tests.data.dummy_event_listener import DummyEventListener
 
     write_config(
         tmp_path,

@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 
 from typing_extensions import sentinel
 
+
 if sys.version_info < (3, 11):
     # ExceptionGroup is built in starting with Python 3.11.
     from exceptiongroup import ExceptionGroup

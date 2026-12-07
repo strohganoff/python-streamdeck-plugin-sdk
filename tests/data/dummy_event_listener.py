@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Literal
 
-from typing_extensions import override  # noqa: UP035
+from typing_extensions import override
 
 from streamdeck.event_listener import EventListener
 from streamdeck.models.events import EventBase

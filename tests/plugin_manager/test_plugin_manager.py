@@ -157,3 +157,53 @@ def test_plugin_manager_process_event(
     assert get_event_handlers_spy.call_args_list == [
         call(event_name=fake_event_message.event, event_action_uuid=fake_event_message.action),
     ]
+
+
+def test_plugin_manager_stops_listeners_before_closing_websocket(
+    patch_websocket_client: Mock,
+    patch_event_listener_manager: Mock,
+    mock_command_sender: Mock,
+    plugin_manager: PluginManager,
+) -> None:
+    """Registration precedes listener startup, and listener cleanup precedes close."""
+    calls: list[str] = []
+
+    async def registration(**kwargs: object) -> None:
+        calls.append("register")
+
+    async def enter_listeners() -> Mock:
+        calls.append("start listeners")
+        return patch_event_listener_manager
+
+    async def stop_listeners() -> None:
+        calls.append("stop listeners")
+
+    async def close_client(*args: object) -> None:
+        calls.append("close client")
+
+    mock_command_sender.send_action_registration.side_effect = registration
+    patch_event_listener_manager.__aenter__.side_effect = enter_listeners
+    patch_event_listener_manager.stop.side_effect = stop_listeners
+    patch_websocket_client.__aexit__.side_effect = close_client
+
+    asyncio.run(plugin_manager.run())
+
+    assert calls == ["register", "start listeners", "stop listeners", "close client"]
+    patch_event_listener_manager.stop.assert_awaited_once()
+
+
+def test_plugin_manager_cleans_up_registered_listeners_if_registration_fails(
+    patch_websocket_client: Mock,
+    patch_event_listener_manager: Mock,
+    mock_command_sender: Mock,
+    plugin_manager: PluginManager,
+) -> None:
+    """Attempt pre-start cleanup when plugin registration fails."""
+    mock_command_sender.send_action_registration.side_effect = RuntimeError("registration failed")
+
+    with pytest.raises(RuntimeError, match="registration failed"):
+        asyncio.run(plugin_manager.run())
+
+    patch_event_listener_manager.__aenter__.assert_not_awaited()
+    patch_event_listener_manager.stop.assert_awaited_once()
+    patch_websocket_client.__aexit__.assert_awaited_once()

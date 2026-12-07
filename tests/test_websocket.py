@@ -87,19 +87,27 @@ def test_listen_yields_frames_and_stops_on_connection_close(port_number: int) ->
 
 
 @pytest.mark.parametrize(
-    "error",
+    ("error", "message"),
     [
-        ConnectionClosedError(None, None),
-        ConnectionClosed(None, None),
-        WebSocketException("broken"),
-        RuntimeError("unexpected receive failure"),
+        (ConnectionClosedError(None, None), "Connection was terminated with an error."),
+        (ConnectionClosed(None, None), "Connection was already closed."),
+        (
+            WebSocketException("broken"),
+            "Connection closed due to an unexpected WebSocket error.",
+        ),
+        (
+            RuntimeError("unexpected receive failure"),
+            "Unexpected error while receiving from Stream Deck; stopping the runtime.",
+        ),
     ],
 )
 def test_listen_translates_receive_errors_to_fatal_stream_error(
     port_number: int,
     error: Exception,
+    message: str,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Propagate abnormal receive failures and retain their original cause."""
+    """Log specific receive failures and retain their original cause."""
 
     async def scenario() -> None:
         transport = WebSocketTransport(port_number)
@@ -113,6 +121,12 @@ def test_listen_translates_receive_errors_to_fatal_stream_error(
         assert caught.value.__cause__ is error
 
     asyncio.run(scenario())
+
+    record = next(record for record in caplog.records if record.name == "streamdeck.websocket")
+    assert record.levelno == logging.ERROR
+    assert record.message == message
+    assert record.exc_info is not None
+    assert record.exc_info[1] is error
 
 
 def test_listen_logs_normal_closure(
@@ -132,7 +146,9 @@ def test_listen_logs_normal_closure(
 
     caplog.set_level(logging.DEBUG, logger="streamdeck.websocket")
     asyncio.run(scenario())
-    assert "Connection was closed normally, stopping the listener." in caplog.text
+    record = next(record for record in caplog.records if record.name == "streamdeck.websocket")
+    assert record.levelno == logging.DEBUG
+    assert record.message == "Connection was closed normally, stopping the listener."
 
 
 def test_listen_preserves_cancellation(port_number: int) -> None:

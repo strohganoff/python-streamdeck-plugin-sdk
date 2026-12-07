@@ -31,9 +31,9 @@ if sys.version_info < (3, 11):
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Coroutine
     from types import TracebackType
-    from typing import ClassVar
+    from typing import Any, ClassVar
 
     from typing_extensions import Self
 
@@ -135,7 +135,7 @@ class EventListenerManager:
         logger.info("Starting event stream.")
         try:
             for registration in self._listeners:
-                pump = self._pump(registration)
+                pump: Coroutine[Any, Any, None] = self._pump(registration)
                 try:
                     registration.task = asyncio.create_task(
                         pump,

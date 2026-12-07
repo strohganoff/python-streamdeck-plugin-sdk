@@ -128,6 +128,7 @@ class EventListenerManager:
 
         Raises:
             RuntimeError: If this single-use manager has already started or stopped.
+            ExceptionGroup: If startup and rollback both raise ordinary exceptions.
         """
         if self._started or self._stop_requested:
             raise RuntimeError("The event listener manager cannot be started again.")
@@ -144,9 +145,20 @@ class EventListenerManager:
                 except BaseException:
                     pump.close()
                     raise
-        except BaseException as exc:
-            # __aexit__ is not invoked automatically when __aenter__ fails.
-            await self.__aexit__(type(exc), exc, exc.__traceback__)
+        except BaseException as startup_error:
+            # Roll back here because a failed __aenter__ does not trigger __aexit__.
+            try:
+                await self.stop()
+            except Exception as rollback_error:
+                if isinstance(startup_error, Exception):
+                    raise ExceptionGroup(
+                        "Event listener startup and rollback both failed",
+                        [startup_error, rollback_error],
+                    ) from None
+                logger.exception(
+                    "Listener startup rollback failed while preserving %s",
+                    type(startup_error).__name__,
+                )
             raise
 
     async def __aenter__(self) -> Self:

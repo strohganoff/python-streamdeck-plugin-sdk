@@ -377,6 +377,65 @@ def test_start_rolls_back_partial_task_creation(monkeypatch: pytest.MonkeyPatch)
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize(
+    ("startup_error", "rollback_error"),
+    [
+        (RuntimeError("task creation failed"), RuntimeError("rollback failed")),
+        (asyncio.CancelledError("startup cancelled"), RuntimeError("rollback failed")),
+        (RuntimeError("task creation failed"), asyncio.CancelledError("rollback cancelled")),
+    ],
+)
+def test_startup_rollback_preserves_failure_policy(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    startup_error: BaseException,
+    rollback_error: BaseException,
+) -> None:
+    """Roll back started listeners and distinguish startup failures from context exit."""
+
+    async def scenario() -> None:
+        manager = EventListenerManager()
+        first = ListListener([])
+        first.stop = AsyncMock(side_effect=rollback_error)
+        second = ListListener([])
+        manager.add_listener(first)
+        manager.add_listener(second)
+        create_task = asyncio.create_task
+
+        def fail_second(coroutine: Coroutine[Any, Any, None], *, name: str) -> asyncio.Task[None]:
+            if manager._listeners[0].task is not None:
+                raise startup_error
+            return create_task(coroutine, name=name)
+
+        monkeypatch.setattr("streamdeck.event_listener.asyncio.create_task", fail_second)
+
+        if isinstance(rollback_error, asyncio.CancelledError):
+            with pytest.raises(asyncio.CancelledError):
+                await manager.start()
+        elif isinstance(startup_error, Exception):
+            with pytest.raises(
+                ExceptionGroup, match="Event listener startup and rollback both failed"
+            ) as caught:
+                await manager.start()
+            primary, rollback = caught.value.exceptions
+            assert primary is startup_error
+            assert isinstance(rollback, ExceptionGroup)
+            assert rollback.exceptions == (rollback_error,)
+        else:
+            with pytest.raises(asyncio.CancelledError) as cancelled:
+                await manager.start()
+            assert cancelled.value is startup_error
+            assert "Listener startup rollback failed while preserving CancelledError" in caplog.text
+
+        first.stop.assert_awaited_once()
+        assert not second.stopped
+        task = manager._listeners[0].task
+        assert task is not None
+        assert task.done()
+
+    asyncio.run(scenario())
+
+
 def test_interrupted_stop_can_be_retried() -> None:
     """Do not mark cleanup complete if the task awaiting it is cancelled."""
 

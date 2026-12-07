@@ -211,12 +211,17 @@ packaging = [
                 "ANN202",    # Allow private test helpers without return annotations.
                 "FBT001",    # Allow boolean-typed positional parameters in test functions.
                 "FBT002",    # Allow boolean default values for positional test parameters.
+                "LOG015",    # Allow root logger usage in tests.
                 "PLC0415",   # Allow deferred imports in tests.
                 "PLR2004",   # Allow explicit expected values in test comparisons.
             ]
 
             "streamdeck/types.py" = [
                 "A005",      # Preserve the SDK's qualified type-alias module.
+            ]
+
+            "streamdeck/utils/_version.py" = [
+                "LOG015",    # Allow standalone build-time logging.
             ]
 
             "tests/data/*" = [

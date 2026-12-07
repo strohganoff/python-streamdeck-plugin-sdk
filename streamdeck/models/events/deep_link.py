@@ -1,3 +1,5 @@
+"""Model deep-link messages delivered to a Stream Deck plugin."""
+
 from typing import Literal
 
 from streamdeck.models.events.base import ConfiguredBaseModel, EventBase

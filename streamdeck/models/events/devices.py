@@ -1,3 +1,5 @@
+"""Model Stream Deck device information and connection lifecycle events."""
+
 from typing import Annotated, Final, Literal, NamedTuple
 
 from pydantic import Field

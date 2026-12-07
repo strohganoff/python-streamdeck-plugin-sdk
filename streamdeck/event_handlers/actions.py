@@ -1,3 +1,5 @@
+"""Register event handlers on action-specific and plugin-wide action catalogs."""
+
 from __future__ import annotations
 
 from abc import ABC

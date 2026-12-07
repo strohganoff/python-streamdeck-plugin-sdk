@@ -1,3 +1,5 @@
+"""Define shared event payloads, identifiers, controller types, and model mixins."""
+
 from __future__ import annotations
 
 from typing import Annotated, Generic, Literal, NamedTuple, TypeAlias, Union

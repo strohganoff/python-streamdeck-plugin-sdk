@@ -1,3 +1,5 @@
+"""Build outbound Stream Deck commands."""
+
 from __future__ import annotations
 
 from logging import getLogger
@@ -25,13 +27,21 @@ logger = getLogger("streamdeck.command_sender")
 class AsyncEventSender(Protocol):
     """Narrow async capability required by the command sender."""
 
-    def send_event(self, data: dict[str, JsonValue]) -> Awaitable[None]: ...
+    def send_event(self, data: dict[str, JsonValue]) -> Awaitable[None]:
+        """Send a JSON-compatible command through the active connection."""
+        ...
 
 
 class StreamDeckCommandSender:
     """Class for sending command event messages to the Stream Deck software through a WebSocket client."""
 
     def __init__(self, client: AsyncEventSender, plugin_registration_uuid: str):
+        """Initialize the command sender for a registered plugin.
+
+        Args:
+            client: Async sender for outbound commands.
+            plugin_registration_uuid: Registration ID supplied by Stream Deck.
+        """
         self._client = client
         self._plugin_registration_uuid = plugin_registration_uuid
 
@@ -42,6 +52,12 @@ class StreamDeckCommandSender:
         })
 
     async def set_settings(self, context: ActionInstanceIdStr, payload: PluginDefinedData) -> None:
+        """Send settings for a specific action instance.
+
+        Args:
+            context: Identifier of the action instance whose settings are updated.
+            payload: JSON-compatible settings to send.
+        """
         await self._send_event(
             event="setSettings",
             context=context,
@@ -49,9 +65,19 @@ class StreamDeckCommandSender:
         )
 
     async def get_settings(self, context: ActionInstanceIdStr) -> None:
+        """Request the settings associated with an action instance.
+
+        Args:
+            context: Identifier of the action instance whose settings are requested.
+        """
         await self._send_event("getSettings", context=context)
 
     async def set_global_settings(self, payload: PluginDefinedData) -> None:
+        """Send global settings for the registered plugin.
+
+        Args:
+            payload: JSON-compatible global settings to send.
+        """
         await self._send_event(
             event="setGlobalSettings",
             context=self._plugin_registration_uuid,
@@ -59,12 +85,19 @@ class StreamDeckCommandSender:
         )
 
     async def get_global_settings(self) -> None:
+        """Request the global settings of the registered plugin."""
         await self._send_event(
             "getGlobalSettings",
             context=self._plugin_registration_uuid,
         )
 
     async def open_url(self, context: ActionInstanceIdStr, url: str) -> None:
+        """Request that Stream Deck open a URL.
+
+        Args:
+            context: Identifier of the action instance issuing the command.
+            url: URL to open.
+        """
         await self._send_event(
             event="openUrl",
             context=context,
@@ -72,6 +105,12 @@ class StreamDeckCommandSender:
         )
 
     async def log_message(self, context: ActionInstanceIdStr, message: str) -> None:
+        """Send a message to the Stream Deck application log.
+
+        Args:
+            context: Identifier of the action instance issuing the command.
+            message: Text to log.
+        """
         await self._send_event(
             event="logMessage",
             context=context,
@@ -85,6 +124,14 @@ class StreamDeckCommandSender:
         target: Literal["hardware", "software", "both"] | None = None,
         title: str | None = None,
     ) -> None:
+        """Send a title update for an action instance.
+
+        Args:
+            context: Identifier of the action instance to update.
+            state: Optional action state to target.
+            target: Optional hardware, software, or both display targets.
+            title: Optional title text; empty strings and None are omitted.
+        """
         payload: dict[str, JsonValue] = {}
 
         if state is not None:
@@ -209,6 +256,12 @@ class StreamDeckCommandSender:
         )
 
     async def set_state(self, context: ActionInstanceIdStr, state: int) -> None:
+        """Set the state of an action instance.
+
+        Args:
+            context: Identifier of the action instance to update.
+            state: State index to send to Stream Deck.
+        """
         await self._send_event(
             event="setState",
             context=context,
@@ -229,6 +282,7 @@ class StreamDeckCommandSender:
             the previously selected profile.
 
         Args:
+            context: Identifier of the action instance issuing the command.
             device (str): A unique value to identify the device.  # TODO: What device? The one pressing the button?
             profile (str): The name of the profile to switch to.
                 The name should be identical to the name provided in the manifest.json file.
@@ -253,6 +307,12 @@ class StreamDeckCommandSender:
     async def send_to_property_inspector(
         self, context: ActionInstanceIdStr, payload: PluginDefinedData
     ) -> None:
+        """Send a message to the property inspector for an action instance.
+
+        Args:
+            context: Identifier of the action instance associated with the inspector.
+            payload: JSON-compatible message data.
+        """
         await self._send_event(
             event="sendToPropertyInspector",
             context=context,
@@ -265,6 +325,7 @@ class StreamDeckCommandSender:
         """Send a payload to another plugin.
 
         Args:
+            context: Identifier of the action instance included in the message.
             action: The unique identifier of the receiving plugin's action.
                 If your plugin supports multiple actions, you should use this value to find out
                 which action was triggered.

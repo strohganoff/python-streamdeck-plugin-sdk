@@ -1,3 +1,5 @@
+"""Validate incoming event JSON against built-in and registered custom event models."""
+
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Annotated, Union, cast
@@ -17,6 +19,7 @@ if TYPE_CHECKING:
 class EventAdapter:
     """TypeAdapter-encompassing class for handling and extending available event models."""
     def __init__(self) -> None:
+        """Initialize the adapter with the built-in event models."""
         self._models: list[type[EventBase]] = []
         self._type_adapter: TypeAdapter[EventBase] | None = None
 

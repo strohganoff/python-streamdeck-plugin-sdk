@@ -1,3 +1,5 @@
+"""Provide a sample event model and listener for module discovery tests."""
+
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Literal

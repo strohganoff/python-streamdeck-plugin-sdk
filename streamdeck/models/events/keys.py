@@ -1,3 +1,5 @@
+"""Model key press and release events for single actions and multi-actions."""
+
 from __future__ import annotations
 
 from typing import Annotated, Literal

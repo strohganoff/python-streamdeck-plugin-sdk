@@ -1,3 +1,5 @@
+"""Model action-instance and global settings responses."""
+
 from __future__ import annotations
 
 from typing import Literal

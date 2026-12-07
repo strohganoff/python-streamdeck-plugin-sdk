@@ -1,3 +1,5 @@
+"""Verify outbound Stream Deck command payloads."""
+
 from __future__ import annotations
 
 import asyncio

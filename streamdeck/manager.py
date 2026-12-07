@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import inspect
-from contextlib import aclosing
 from logging import getLogger
 from typing import TYPE_CHECKING
 
@@ -15,6 +14,7 @@ from streamdeck.event_handlers.injectables import InjectableHandlerParamStore
 from streamdeck.event_handlers.registry import HandlersRegistry
 from streamdeck.event_handlers.scopes import ScopeName, scope_for_event
 from streamdeck.event_listener import EventListener, EventListenerManager
+from streamdeck.event_stream_processor import EventStreamProcessor
 from streamdeck.models.events.adapter import EventAdapter
 from streamdeck.models.events.common import ActionInstanceEventMixin
 from streamdeck.utils.logging import configure_streamdeck_logger
@@ -192,7 +192,7 @@ class PluginManager:
 
         Raises:
             TypeError: If a registered handler requires a parameter with no stored injectable value.
-            ExceptionGroup: If ordinary runtime and cleanup failures occur together, or listener cleanup fails.
+            ExceptionGroup: If event processing or runtime cleanup fails.
         """
         transport = WebSocketTransport(port=self._port)
         command_sender = StreamDeckCommandSender(
@@ -209,11 +209,9 @@ class PluginManager:
             self.register_event_listener(WebSocketEventListener(transport))
             await command_sender.send_action_registration(register_event=self._register_event)
 
-            async with (
-                self._event_listener_manager,
-                aclosing(self._stream_event_data()) as event_data_stream,
-            ):
-                async for data in event_data_stream:
-                    await self._dispatch_event(data)
+            async with self._event_listener_manager:
+                await EventStreamProcessor(
+                    dispatch=self._dispatch_event,
+                ).run(self._stream_event_data())
 
         logger.info("PluginManager has stopped processing events.")

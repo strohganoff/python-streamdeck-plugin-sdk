@@ -34,7 +34,7 @@ async def async_main(argv: list[str] | None = None) -> None:
     try:
         launch = CliApp.run(LaunchArguments, cli_args=args)
     except (ValidationError, SettingsError) as exc:
-        logger.error("Invalid launch arguments: %s", exc)
+        logger.error("Invalid launch arguments: %s", exc)  # noqa: TRY400
         raise SystemExit(2) from exc
 
     try:
@@ -58,11 +58,11 @@ async def async_main(argv: list[str] | None = None) -> None:
 
 def setup_debug_mode(debug_port: int) -> None:
     """Setup the debug mode for the plugin and wait for the debugger to attach."""
-    import debugpy
+    import debugpy  # noqa: PLC0415, T100
 
-    debugpy.listen(debug_port)
+    debugpy.listen(debug_port)  # noqa: T100
     logger.info("Starting in debug mode. Waiting for debugger to attach on port %d...", debug_port)
-    debugpy.wait_for_client()
+    debugpy.wait_for_client()  # noqa: T100
     logger.info("Debugger attached.")
 
 

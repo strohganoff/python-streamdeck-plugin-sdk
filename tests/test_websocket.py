@@ -64,9 +64,10 @@ def test_listen_yields_frames_and_stops_on_connection_close(port_number: int) ->
         connection.recv = AsyncMock(side_effect=["text", b"binary", ConnectionClosed(None, None)])
         client._client = connection
         received: list[str | bytes] = []
-        with pytest.raises(StopStreaming):
+        # Preserve messages received before the listener signals shutdown.
+        with pytest.raises(StopStreaming):  # noqa: PT012
             async for message in client.listen():
-                received.append(message)
+                received.append(message)  # noqa: PERF401
         assert received == ["text", b"binary"]
 
     asyncio.run(scenario())

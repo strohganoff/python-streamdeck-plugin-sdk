@@ -136,7 +136,13 @@ def test_registration_info_extracts_only_used_fields():
 @pytest.mark.parametrize("module", ["streamdeck", "streamdeck.utils.helper_actions"])
 def test_cli_help_and_helper_import_in_fresh_process(module: str):
     args = ["-m", module, "--help"] if module == "streamdeck" else ["-c", f"import {module}"]
-    result = subprocess.run([sys.executable, *args], capture_output=True, text=True, timeout=15)
+    result = subprocess.run(  # noqa: S603
+        [sys.executable, *args],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
     assert result.returncode == 0, result.stdout + result.stderr
     if module == "streamdeck":
         assert "usage:" in result.stdout.lower()

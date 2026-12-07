@@ -17,6 +17,8 @@ def handle_key_down_event(event_data: KeyDown) -> None:
 
 
 @test_action1.on("willAppear")
-def handle_will_appear_event(event_data: WillAppear, command_sender: StreamDeckCommandSender) -> None:
+def handle_will_appear_event(
+    event_data: WillAppear, command_sender: StreamDeckCommandSender
+) -> None:
     """Log an appearance event and the injected command sender."""
     logging.info("WillAppear event handled. %s", command_sender)

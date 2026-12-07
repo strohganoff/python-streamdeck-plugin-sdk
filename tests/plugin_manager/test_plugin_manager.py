@@ -9,7 +9,7 @@ import pytest_mock
 
 from streamdeck.event_handlers.actions import Action
 from streamdeck.manager import EventAdapter, PluginManager
-from streamdeck.models.events import (  #, event_adapter
+from streamdeck.models.events import (  # , event_adapter
     DEFAULT_EVENT_MODELS,
     DEFAULT_EVENT_NAMES,
     EventBase,
@@ -145,7 +145,9 @@ def test_plugin_manager_process_event(
 
     # Check that the event_adapter.validate_json method was called with the stub json string returned by listen().
     # Since this is an instance method, the first argument is the instance itself.
-    validate_json_spy.assert_called_once_with(plugin_manager._event_adapter, fake_event_message.model_dump_json())
+    validate_json_spy.assert_called_once_with(
+        plugin_manager._event_adapter, fake_event_message.model_dump_json()
+    )
     # Check that the validate_json method returns the same event type model as the fake_event_message.
     assert validate_json_spy.spy_return == fake_event_message
 
@@ -153,4 +155,3 @@ def test_plugin_manager_process_event(
     assert get_event_handlers_spy.call_args_list == [
         call(event_name=fake_event_message.event, event_action_uuid=fake_event_message.action),
     ]
-

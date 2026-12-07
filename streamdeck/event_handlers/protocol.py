@@ -15,7 +15,9 @@ if TYPE_CHECKING:
     from streamdeck.types import EventNameStr
 
 
-EventModel_contra = TypeVar("EventModel_contra", bound=EventBase, default=EventBase, contravariant=True)
+EventModel_contra = TypeVar(
+    "EventModel_contra", bound=EventBase, default=EventBase, contravariant=True
+)
 """Event model accepted by a handler; contravariance allows handlers for a base event type."""
 
 InjectableHandlerParams = ParamSpec("InjectableHandlerParams", default=...)
@@ -95,7 +97,8 @@ def validate_event_handler_event_parameter(handler_signature: inspect.Signature)
     if (
         event_parameter is None
         or event_parameter.name != "event_data"
-        or event_parameter.kind not in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        or event_parameter.kind
+        not in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
         or event_parameter.default is not inspect.Parameter.empty
     ):
         msg = f"Invalid event handler signature {handler_signature}: expected a required positional 'event_data' parameter first"

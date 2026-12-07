@@ -366,9 +366,7 @@ def register_context_injectables(
         lambda _event_data: context_store.plugin,
         scope="Plugin",
     )
-    register_injectable(
-        "device_context", context_store.resolve_device_context, scope="Device"
-    )
+    register_injectable("device_context", context_store.resolve_device_context, scope="Device")
     register_injectable(
         "action_context",
         context_store.resolve_action_context,

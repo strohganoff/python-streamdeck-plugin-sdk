@@ -46,10 +46,12 @@ class StreamDeckCommandSender:
         self._plugin_registration_uuid = plugin_registration_uuid
 
     async def _send_event(self, event: EventNameStr, **kwargs: JsonValue) -> None:
-        await self._client.send_event({
-            "event": event,
-            **kwargs,
-        })
+        await self._client.send_event(
+            {
+                "event": event,
+                **kwargs,
+            }
+        )
 
     async def set_settings(self, context: ActionInstanceIdStr, payload: PluginDefinedData) -> None:
         """Send settings for a specific action instance.

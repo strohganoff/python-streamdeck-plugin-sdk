@@ -12,7 +12,8 @@ from streamdeck.models.events.common import (
 from streamdeck.types import PluginDefinedData  # noqa: TC001
 
 
-class DidReceivePropertyInspectorMessage(EventBase[Literal["sendToPlugin"]], ActionInstanceEventMixin):
+# Keep the generic base on one line for Pydantic docstring extraction on Python 3.10/3.11.
+class DidReceivePropertyInspectorMessage(EventBase[Literal["sendToPlugin"]], ActionInstanceEventMixin):  # fmt: skip
     """Occurs when a message was received from the UI."""
 
     payload: PluginDefinedData

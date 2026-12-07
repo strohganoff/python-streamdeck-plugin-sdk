@@ -25,12 +25,12 @@ if TYPE_CHECKING:
     from streamdeck.types import ActionIdStr, EventNameStr
 
 
-
 logger = getLogger("streamdeck.actions")
 
 
 class ActionBase(ABC, SupportsEventHandlers):
     """Base class for all actions."""
+
     _events: dict[EventNameStr, set[EventHandlerFunc]]
     """Dictionary mapping event names to sets of event handler functions."""
 
@@ -51,6 +51,7 @@ class ActionBase(ABC, SupportsEventHandlers):
             KeyError: If the provided event name is not available.
             TypeError: If the handler does not start with a required positional `event_data` parameter.
         """
+
         def _wrapper(
             func: EventHandlerFunc[EventModel_contra, InjectableHandlerParams],
         ) -> EventHandlerFunc[EventModel_contra, InjectableHandlerParams]:
@@ -94,6 +95,7 @@ class GlobalAction(ActionBase):
 
 class Action(ActionBase):
     """Represents an action that can be performed for a specific action, with event handlers for specific event types."""
+
     uuid: ActionIdStr
     """The unique identifier for the action."""
 

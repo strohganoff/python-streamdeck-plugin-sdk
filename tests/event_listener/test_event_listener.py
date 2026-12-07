@@ -10,7 +10,12 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from streamdeck.event_listener import EventListener, EventListenerManager, StopStreaming
+from streamdeck.event_listener import (
+    EventListener,
+    EventListenerManager,
+    FatalStreamError,
+    StopStreaming,
+)
 from streamdeck.models.events import ApplicationDidLaunch, EventBase
 
 
@@ -482,5 +487,66 @@ def test_manager_is_single_use() -> None:
                 await manager.start()
         with pytest.raises(RuntimeError, match="cannot be started again"):
             await manager.start()
+
+    asyncio.run(scenario())
+
+
+def test_fatal_listener_failure_terminates_merged_stream() -> None:
+    """Deliver earlier messages, propagate the fatal error, and stop every listener."""
+    error = FatalStreamError("Essential source failed")
+
+    class FailingListener(ListListener):
+        async def listen(self) -> AsyncIterator[str]:
+            yield "first"
+            raise error
+
+    async def scenario() -> None:
+        manager = EventListenerManager()
+        failing = FailingListener([])
+        other = ListListener([])
+        manager.add_listener(failing)
+        manager.add_listener(other)
+
+        async with manager:
+            stream = manager.event_stream()
+            assert await asyncio.wait_for(anext(stream), timeout=1) == "first"
+            with pytest.raises(FatalStreamError) as caught:
+                await asyncio.wait_for(anext(stream), timeout=1)
+            assert caught.value is error
+
+        assert failing.stopped
+        assert other.stopped
+
+    asyncio.run(scenario())
+
+
+def test_fatal_listener_failure_groups_with_cleanup_failure() -> None:
+    """Preserve the fatal stream failure and an ordinary cleanup failure."""
+    error = FatalStreamError("Essential source failed")
+    cleanup_error = RuntimeError("Cleanup failed")
+
+    class FailingListener(ListListener):
+        async def listen(self) -> AsyncIterator[str]:
+            raise error
+            yield "unreachable"
+
+        async def stop(self) -> None:
+            raise cleanup_error
+
+    async def scenario() -> None:
+        manager = EventListenerManager()
+        manager.add_listener(FailingListener([]))
+
+        async def consume() -> None:
+            async for _ in manager.event_stream():
+                pass
+
+        with pytest.raises(ExceptionGroup) as caught:
+            await asyncio.wait_for(consume(), timeout=1)
+
+        primary, cleanup = caught.value.exceptions
+        assert primary is error
+        assert isinstance(cleanup, ExceptionGroup)
+        assert cleanup.exceptions == (cleanup_error,)
 
     asyncio.run(scenario())

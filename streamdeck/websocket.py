@@ -15,6 +15,7 @@ from websockets.exceptions import (
     WebSocketException,
 )
 
+
 if sys.version_info < (3, 11):
     from exceptiongroup import ExceptionGroup
 

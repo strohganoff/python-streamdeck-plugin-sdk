@@ -47,7 +47,9 @@ def test_discovery_and_load_isolation(tmp_path: Path):
     assert test_action1 in config.actions
 
 
-def test_cli_and_toml_sources_and_no_implicit_inputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_cli_and_toml_sources_and_no_implicit_inputs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
     """Verify only CLI and TOML sources supply plugin module settings."""
     monkeypatch.chdir(tmp_path)
     write_config(tmp_path, "[tool.streamdeck]\naction_scripts = []\n")
@@ -160,7 +162,9 @@ def test_filtered_cli_accepts_repeated_actions_and_ignores_host_args(tmp_path: P
 
 
 @pytest.mark.parametrize("flag", ["--help", "-h"])
-def test_filtered_cli_help_exposes_only_module_options(tmp_path: Path, capsys: pytest.CaptureFixture[str], flag: str):
+def test_filtered_cli_help_exposes_only_module_options(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], flag: str
+):
     """Verify configuration help exposes module options but not launcher debug options."""
     write_config(tmp_path, "[tool.streamdeck]\naction_scripts=[]\n")
     with pytest.raises(SystemExit) as exc:

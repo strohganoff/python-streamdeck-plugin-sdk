@@ -1,0 +1,56 @@
+minimum_pre_commit_version: '4.4.0'
+default_stages: [pre-commit]
+fail_fast: false
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # v6.0.0
+    hooks:
+      - id: trailing-whitespace
+        args: [--markdown-linebreak-ext=md]
+      - id: end-of-file-fixer
+      - id: check-merge-conflict
+        args: [--assume-in-merge]
+      - id: check-added-large-files
+        args: [--enforce-all, --maxkb=1024]
+      - id: check-case-conflict
+      - id: check-illegal-windows-names
+      - id: detect-private-key
+      - id: check-toml
+      - id: check-yaml
+      - id: check-json
+
+  - repo: https://github.com/rhysd/actionlint
+    rev: 914e7df21a07ef503a81201c76d2b11c789d3fca # v1.7.12
+    hooks:
+      - id: actionlint
+
+  - repo: local
+    hooks:
+      - id: uv-lock
+        name: Verify uv lockfile
+        entry: uv lock --check --python 3.10
+        language: unsupported
+        pass_filenames: false
+        always_run: true
+
+      - id: ruff-check
+        name: Ruff linting
+        entry: uv run --locked --python 3.10 ruff check .
+        language: unsupported
+        pass_filenames: false
+        always_run: true
+
+      - id: ruff-format
+        name: Ruff formatting
+        entry: uv run --locked --python 3.10 ruff format --check .
+        language: unsupported
+        pass_filenames: false
+        always_run: true
+
+      - id: mypy
+        name: Mypy static type checking
+        entry: uv run --locked --python 3.10 mypy
+        language: unsupported
+        pass_filenames: false
+        always_run: true

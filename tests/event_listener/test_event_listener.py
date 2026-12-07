@@ -170,7 +170,7 @@ def test_event_stream_error_is_preserved_when_cleanup_fails() -> None:
         manager = EventListenerManager()
         manager.add_listener(FailingStopListener([]))
         manager.add_listener(FailingStopListener([]))
-        manager._event_queue.put_nowait(cast(str, 123))
+        manager._event_queue.put_nowait(cast("str", 123))
 
         with pytest.raises(TypeError, match="Unexpected event queue item"):
             async for _ in manager.event_stream():

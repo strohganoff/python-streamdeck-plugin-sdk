@@ -1,5 +1,6 @@
 from polyfactory import Use
 from polyfactory.factories.pydantic_factory import ModelFactory
+
 from streamdeck.models import events
 from streamdeck.models.events.settings import SingleActionSettingsPayload
 from streamdeck.models.events.visibility import SingleActionVisibilityPayload

@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from streamdeck.event_stream_processor import EventStreamProcessor
+from streamdeck.event_stream_processor import EventStreamProcessor, WorkerCancelledError
 from tests.test_utils.fake_event_factories import KeyDownEventFactory
 
 
@@ -68,5 +68,112 @@ def test_dispatch_failure_closes_the_event_source() -> None:
 
         assert captured.value.exceptions == (error,)
         assert source_closed.is_set()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("cancelled_worker", ["router", "dispatcher"])
+def test_independent_worker_cancellation_stops_processor(cancelled_worker: str) -> None:
+    """An independently cancelled worker must not leave its sibling waiting."""
+
+    async def scenario() -> None:
+        source_closed = asyncio.Event()
+        dispatch_started = asyncio.Event()
+        dispatch_finished = asyncio.Event()
+
+        async def events() -> AsyncGenerator[EventBase, None]:
+            try:
+                yield KeyDownEventFactory.build()
+                await dispatch_started.wait()
+                if cancelled_worker == "router":
+                    raise asyncio.CancelledError
+                await asyncio.Event().wait()
+            finally:
+                source_closed.set()
+
+        async def dispatch(_event: EventBase) -> None:
+            dispatch_started.set()
+            try:
+                if cancelled_worker == "dispatcher":
+                    raise asyncio.CancelledError
+                await asyncio.Event().wait()
+            finally:
+                dispatch_finished.set()
+
+        processor = EventStreamProcessor(dispatch)
+        with pytest.raises(ExceptionGroup) as caught:
+            await asyncio.wait_for(processor.run(events()), timeout=1)
+
+        (failure,) = caught.value.exceptions
+        assert isinstance(failure, WorkerCancelledError)
+        assert f"plugin-event-{cancelled_worker}" in str(failure)
+        assert source_closed.is_set()
+        assert dispatch_finished.is_set()
+
+    asyncio.run(scenario())
+
+
+def test_external_processor_cancellation_is_preserved() -> None:
+    """External cancellation must cancel both workers without wrapping it."""
+
+    async def scenario() -> None:
+        source_closed = asyncio.Event()
+        dispatch_started = asyncio.Event()
+        dispatch_finished = asyncio.Event()
+
+        async def events() -> AsyncGenerator[EventBase, None]:
+            try:
+                yield KeyDownEventFactory.build()
+                await asyncio.Event().wait()
+            finally:
+                source_closed.set()
+
+        async def dispatch(_event: EventBase) -> None:
+            dispatch_started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                dispatch_finished.set()
+
+        processor = EventStreamProcessor(dispatch)
+        task = asyncio.create_task(processor.run(events()))
+        await asyncio.wait_for(dispatch_started.wait(), timeout=1)
+        task.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=1)
+
+        assert source_closed.is_set()
+        assert dispatch_finished.is_set()
+
+    asyncio.run(scenario())
+
+
+def test_router_failure_cancels_dispatcher() -> None:
+    """An ordinary source failure must cancel dispatch and retain its identity."""
+
+    async def scenario() -> None:
+        error = RuntimeError("routing failed")
+        dispatch_started = asyncio.Event()
+        dispatch_finished = asyncio.Event()
+
+        async def events() -> AsyncGenerator[EventBase, None]:
+            yield KeyDownEventFactory.build()
+            await dispatch_started.wait()
+            raise error
+
+        async def dispatch(_event: EventBase) -> None:
+            dispatch_started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                dispatch_finished.set()
+
+        processor = EventStreamProcessor(dispatch)
+        with pytest.raises(ExceptionGroup) as caught:
+            await asyncio.wait_for(processor.run(events()), timeout=1)
+
+        assert caught.value.exceptions == (error,)
+        assert dispatch_finished.is_set()
 
     asyncio.run(scenario())

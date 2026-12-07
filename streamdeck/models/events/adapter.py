@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
 class EventAdapter:
     """TypeAdapter-encompassing class for handling and extending available event models."""
+
     def __init__(self) -> None:
         """Initialize the adapter with the built-in event models."""
         self._models: list[type[EventBase]] = []
@@ -44,11 +45,7 @@ class EventAdapter:
 
     def models_for_event_name(self, event_name: str) -> tuple[type[EventBase], ...]:
         """Return all event models that can validate the supplied event name."""
-        return tuple(
-            model
-            for model in self._models
-            if event_name in model.get_model_event_names()
-        )
+        return tuple(model for model in self._models if event_name in model.get_model_event_names())
 
     @property
     def type_adapter(self) -> TypeAdapter[EventBase]:
@@ -60,7 +57,7 @@ class EventAdapter:
                     "TypeForm[EventBase]",
                     Annotated[
                         Union[tuple(self._models)],  # noqa: UP007
-                        Field(discriminator="event")
+                        Field(discriminator="event"),
                     ],
                 )
             )
@@ -70,4 +67,3 @@ class EventAdapter:
     def validate_json(self, data: str | bytes) -> EventBase:
         """Validate a JSON string or bytes object as an event model."""
         return self.type_adapter.validate_json(data)
-

@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
 class ListListener(EventListener):
     """A listener that yields a fixed sequence of test messages."""
+
     event_models: ClassVar[list[type[EventBase]]] = [ApplicationDidLaunch]
 
     def __init__(self, events: list[str], *, delay: float = 0) -> None:
@@ -40,6 +41,7 @@ class ListListener(EventListener):
 
 class StopListener(ListListener):
     """A listener that immediately requests merged-stream shutdown."""
+
     async def listen(self) -> AsyncIterator[str]:
         """Request termination of the merged event stream."""
         raise StopStreaming
@@ -48,6 +50,7 @@ class StopListener(ListListener):
 
 def test_multiple_listeners_merge_and_cleanup() -> None:
     """Verify messages from multiple listeners are merged and both listeners stop."""
+
     async def scenario() -> None:
         manager = EventListenerManager()
         first = ListListener(["a", "b"])
@@ -69,6 +72,7 @@ def test_multiple_listeners_merge_and_cleanup() -> None:
 
 def test_stop_streaming_ends_the_merged_stream() -> None:
     """Verify a stop request ends the stream and cleanup runs only once."""
+
     class CountingStopListener(StopListener):
         def __init__(self) -> None:
             super().__init__([])
@@ -91,6 +95,7 @@ def test_stop_streaming_ends_the_merged_stream() -> None:
 
 def test_cleanup_attempts_every_listener_when_a_stop_hook_fails() -> None:
     """Verify other listeners are stopped even when a stop hook raises."""
+
     class FailingStopListener(ListListener):
         def __init__(self) -> None:
             super().__init__([])
@@ -122,6 +127,7 @@ def test_cleanup_attempts_every_listener_when_a_stop_hook_fails() -> None:
 
 def test_stop_groups_multiple_listener_cleanup_errors() -> None:
     """Verify direct shutdown groups errors from multiple stop hooks."""
+
     class FailingStopListener(ListListener):
         def __init__(self, message: str) -> None:
             super().__init__([])
@@ -149,6 +155,7 @@ def test_stop_groups_multiple_listener_cleanup_errors() -> None:
 
 def test_event_stream_groups_multiple_listener_cleanup_errors() -> None:
     """Verify stream shutdown propagates grouped listener cleanup errors."""
+
     class FailingStopListener(ListListener):
         def __init__(self, message: str) -> None:
             super().__init__([])
@@ -178,6 +185,7 @@ def test_event_stream_groups_multiple_listener_cleanup_errors() -> None:
 
 def test_event_stream_error_is_preserved_when_cleanup_fails() -> None:
     """Verify an invalid queue item remains the primary error when cleanup fails."""
+
     class FailingStopListener(ListListener):
         async def stop(self) -> None:
             raise RuntimeError("cleanup failed")
@@ -197,6 +205,7 @@ def test_event_stream_error_is_preserved_when_cleanup_fails() -> None:
 
 def test_cleanup_does_not_group_base_exceptions() -> None:
     """Verify cancellation takes precedence over ordinary cleanup exceptions."""
+
     class CancelledStopListener(ListListener):
         async def stop(self) -> None:
             raise asyncio.CancelledError
@@ -218,6 +227,7 @@ def test_cleanup_does_not_group_base_exceptions() -> None:
 
 def test_normal_completion_does_not_end_stream_and_stop_cancels_waiter() -> None:
     """Verify listener exhaustion leaves the stream open until the waiter is cancelled."""
+
     async def scenario() -> None:
         manager = EventListenerManager()
         listener = ListListener(["once"])
@@ -243,6 +253,7 @@ def test_normal_completion_does_not_end_stream_and_stop_cancels_waiter() -> None
 
 def test_listener_failure_isolated_and_logged() -> None:
     """Verify a failing listener does not prevent another listener from yielding."""
+
     class FailingListener(ListListener):
         async def listen(self) -> AsyncIterator[str]:
             raise ValueError("broken")

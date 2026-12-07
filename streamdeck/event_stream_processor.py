@@ -98,6 +98,4 @@ class EventStreamProcessor:
 
                 for task in done:
                     if task.cancelled():
-                        raise WorkerCancelledError(
-                            f"{task.get_name()} was cancelled unexpectedly."
-                        )
+                        raise WorkerCancelledError(f"{task.get_name()} was cancelled unexpectedly.")

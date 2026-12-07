@@ -1,3 +1,5 @@
+"""Model application launch and termination events reported by Stream Deck."""
+
 from __future__ import annotations
 
 from typing import Literal

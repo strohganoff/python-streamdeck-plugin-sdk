@@ -1,3 +1,5 @@
+"""Model system wake-up notifications delivered by Stream Deck."""
+
 from __future__ import annotations
 
 from typing import Literal

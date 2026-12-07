@@ -1,3 +1,5 @@
+"""Public entry points for building and running Stream Deck plugins."""
+
 from . import (
     command_sender,
     contexts,

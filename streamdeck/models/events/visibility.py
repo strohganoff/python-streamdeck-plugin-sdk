@@ -1,3 +1,5 @@
+"""Model action-instance appearance and disappearance events and their payloads."""
+
 from __future__ import annotations
 
 from typing import Literal

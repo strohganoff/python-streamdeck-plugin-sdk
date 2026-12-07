@@ -1,3 +1,5 @@
+"""Model property inspector visibility changes and messages sent to plugins."""
+
 from __future__ import annotations
 
 from typing import Literal

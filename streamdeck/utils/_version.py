@@ -8,6 +8,7 @@ Future Improvements:
 - I may either improve this to handle local building as well as merging into 'main' branch,
     or just go with setuptools_scm to replace all of this.
 """
+
 from __future__ import annotations
 
 import json
@@ -30,7 +31,9 @@ def get_version() -> str:
         str: The version extracted from the release tag.
     """
     if os.getenv("GITHUB_ACTIONS") != "true":
-        logging.error("Missing $GITHUB_ACTIONS environment variable. This script must (currently) be run in a GitHub Actions environment.")
+        logging.error(
+            "Missing $GITHUB_ACTIONS environment variable. This script must (currently) be run in a GitHub Actions environment."
+        )
         return "0.0.1"
     # May restrict the event type in the future.
     # if os.getenv("GITHUB_EVENT_NAME") != "release":
@@ -40,7 +43,9 @@ def get_version() -> str:
     event_path = os.getenv("GITHUB_EVENT_PATH")
 
     if not event_path:
-        logging.error("Missing $GITHUB_EVENT_PATH environment variable. Unable to locate the GitHub event data file.")
+        logging.error(
+            "Missing $GITHUB_EVENT_PATH environment variable. Unable to locate the GitHub event data file."
+        )
         return "0.0.1"
 
     try:

@@ -28,17 +28,16 @@ if TYPE_CHECKING:
 @pytest.fixture
 def mock_event_handler() -> Mock:
     """Provide an autospecced mock with a valid event handler signature."""
+
     def dummy_handler(event_data: events.EventBase) -> None:
         """Dummy event handler function that matches the EventHandlerFunc TypeAlias."""
 
     return create_autospec(dummy_handler, spec_set=True)
 
 
-@pytest.fixture(params=[
-    KeyDownEventFactory,
-    DeviceDidConnectFactory,
-    ApplicationDidLaunchEventFactory
-])
+@pytest.fixture(
+    params=[KeyDownEventFactory, DeviceDidConnectFactory, ApplicationDidLaunchEventFactory]
+)
 def fake_event_data(request: pytest.FixtureRequest) -> events.EventBase:
     """Build an event using the parametrized event model factory."""
     event_factory = cast("ModelFactory[events.EventBase]", request.param)
@@ -74,7 +73,11 @@ def test_action_gets_triggered_by_event(
     Actions should only be triggered by events that have the same unique identifier properties as the action.
     """
     # Extract the action UUID from the fake event data, or use a default value
-    action_uuid: str = fake_event_data.action if isinstance(fake_event_data, ActionInstanceEventMixin) else "my-fake-action-uuid"
+    action_uuid: str = (
+        fake_event_data.action
+        if isinstance(fake_event_data, ActionInstanceEventMixin)
+        else "my-fake-action-uuid"
+    )
 
     action = Action(uuid=action_uuid)
 
@@ -91,14 +94,15 @@ def test_action_gets_triggered_by_event(
     assert fake_event_data in mock_event_handler.call_args.args
 
 
-
 def test_global_handlers_registry_get_event_handlers_filtering(
     mock_event_handler: Mock,
     fake_event_data: events.EventBase,
 ) -> None:
     """Verify global handlers are selected regardless of the event action identifier."""
     # Extract the action UUID from the fake event data, or use a default value
-    action_uuid: str | None = fake_event_data.action if isinstance(fake_event_data, ActionInstanceEventMixin) else None
+    action_uuid: str | None = (
+        fake_event_data.action if isinstance(fake_event_data, ActionInstanceEventMixin) else None
+    )
 
     registry = HandlersRegistry()
     # Create an Action instance, without an action UUID as global actions aren't associated with a specific action
@@ -119,14 +123,15 @@ def test_global_handlers_registry_get_event_handlers_filtering(
     assert fake_event_data in mock_event_handler.call_args.args
 
 
-
 def test_handlers_registry_get_event_handlers_filtering(
     mock_event_handler: Mock,
     fake_event_data: events.EventBase,
 ) -> None:
     """Verify matching action handlers are selected for action and non-action events."""
     # Extract the action UUID from the fake event data, or use a default value
-    action_uuid: str | None = fake_event_data.action if isinstance(fake_event_data, ActionInstanceEventMixin) else None
+    action_uuid: str | None = (
+        fake_event_data.action if isinstance(fake_event_data, ActionInstanceEventMixin) else None
+    )
 
     registry = HandlersRegistry()
     # Create an Action instance, using either the fake event's action UUID or a default value
@@ -145,7 +150,6 @@ def test_handlers_registry_get_event_handlers_filtering(
 
     assert mock_event_handler.call_count == 1
     assert fake_event_data in mock_event_handler.call_args.args
-
 
 
 def test_multiple_actions_filtering() -> None:
@@ -172,7 +176,9 @@ def test_multiple_actions_filtering() -> None:
     registry.register(action)
 
     # Create a fake event model instances
-    fake_app_did_launch_event_data: events.ApplicationDidLaunch = ApplicationDidLaunchEventFactory.build()
+    fake_app_did_launch_event_data: events.ApplicationDidLaunch = (
+        ApplicationDidLaunchEventFactory.build()
+    )
     fake_key_down_event_data: events.KeyDown = KeyDownEventFactory.build(action=action.uuid)
 
     for handler in registry.get_event_handlers(event_name=fake_app_did_launch_event_data.event):
@@ -185,7 +191,9 @@ def test_multiple_actions_filtering() -> None:
     global_action_event_handler_called = False
 
     # Get the action handlers for the event and call them
-    for handler in registry.get_event_handlers(event_name=fake_key_down_event_data.event, event_action_uuid=fake_key_down_event_data.action):
+    for handler in registry.get_event_handlers(
+        event_name=fake_key_down_event_data.event, event_action_uuid=fake_key_down_event_data.action
+    ):
         handler(fake_key_down_event_data)
 
     assert action_event_handler_called

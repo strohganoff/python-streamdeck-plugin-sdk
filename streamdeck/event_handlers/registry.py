@@ -22,6 +22,7 @@ ALL_EVENTS = sentinel("ALL_EVENTS")
 
 class HandlersRegistry:
     """Manages the registration and retrieval of event handler catalogs and their event handlers."""
+
     _plugin_event_handler_catalogs: list[SupportsEventHandlers]
     """List of registered actions and other event handler catalogs."""
 
@@ -54,7 +55,9 @@ class HandlersRegistry:
             A registered event name and its handler.
         """
         for catalog in self._plugin_event_handler_catalogs:
-            if event_action_uuid is not None and (isinstance(catalog, Action) and catalog.uuid != event_action_uuid):
+            if event_action_uuid is not None and (
+                isinstance(catalog, Action) and catalog.uuid != event_action_uuid
+            ):
                 continue
 
             for catalog_event_name in (

@@ -29,6 +29,7 @@ def action(request: pytest.FixtureRequest) -> ActionBase:
 @pytest.mark.parametrize("event_name", list(DEFAULT_EVENT_NAMES))
 def test_action_register_event_handler(action: ActionBase, event_name: str) -> None:
     """Test that an event handler can be registered for each valid event name."""
+
     @action.on(event_name)
     def handler(event_data: EventBase) -> None:
         pass
@@ -47,7 +48,9 @@ def test_action_register_event_handler(action: ActionBase, event_name: str) -> N
         lambda event_data=None: None,
     ],
 )
-def test_action_rejects_invalid_handler_signature(action: ActionBase, handler: Callable[..., None]) -> None:
+def test_action_rejects_invalid_handler_signature(
+    action: ActionBase, handler: Callable[..., None]
+) -> None:
     """Reject handlers that do not start with a required positional event parameter."""
     with pytest.raises(TypeError, match="Invalid event handler signature"):
         action.on("keyDown")(handler)
@@ -55,6 +58,7 @@ def test_action_rejects_invalid_handler_signature(action: ActionBase, handler: C
 
 def test_action_accepts_optional_handler_parameters(action: ActionBase) -> None:
     """Optional trailing parameters don't prevent dispatch from calling a handler."""
+
     def handler(event_data: EventBase, unused: object | None = None) -> None:
         pass
 
@@ -65,6 +69,7 @@ def test_action_accepts_optional_handler_parameters(action: ActionBase) -> None:
 
 def test_action_accepts_keyword_only_command_sender(action: ActionBase) -> None:
     """The command sender can be injected into a keyword-only parameter."""
+
     def handler(event_data: EventBase, *, command_sender: object) -> None:
         pass
 
@@ -112,6 +117,7 @@ def test_action_get_event_handlers_invalid_event_name(action: ActionBase) -> Non
 @pytest.mark.parametrize("action", [Action("test.uuid.for.action"), GlobalAction()])
 def test_action_register_multiple_handlers_for_event(action: ActionBase) -> None:
     """Test that multiple handlers can be registered for the same event on the same action."""
+
     @action.on("keyDown")
     def handler_one(event_data: EventBase) -> None:
         pass

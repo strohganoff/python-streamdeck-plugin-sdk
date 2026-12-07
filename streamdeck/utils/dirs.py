@@ -6,6 +6,7 @@ These paths are useful for accessing log files, unpacked plugin code, and other 
 Note:
     These functions have been tested on macOS only so far, with plans to test on Windows in the future.
 """
+
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -15,7 +16,6 @@ import platformdirs
 
 if TYPE_CHECKING:
     from pathlib import Path
-
 
 
 def streamdeck_log_dir() -> Path:

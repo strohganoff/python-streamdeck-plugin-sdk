@@ -3,6 +3,7 @@
 The tests validate that the logger configurations correctly create log files for both local plugin-specific logging and
 centralized Stream Deck logging.
 """
+
 import logging
 from pathlib import Path
 

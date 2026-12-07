@@ -18,8 +18,10 @@ from streamdeck.types import (  # noqa: TC001
 
 ## Mixin classes for common event model fields.
 
+
 class ActionInstanceEventMixin:
     """Mixin for events that identify an action and one of its instances."""
+
     action: ActionIdStr
     """Unique identifier of the action"""
     context: ActionInstanceIdStr
@@ -28,6 +30,7 @@ class ActionInstanceEventMixin:
 
 class DeviceSpecificEventMixin:
     """Mixin class for event models that have a device field."""
+
     device: DeviceIdStr
     """Unique identifier of the Stream Deck device that this event is associated with."""
 
@@ -102,9 +105,8 @@ class Coordinates(NamedTuple):
 
 class CoordinatesPayloadMixin:
     """Mixin class for event models that have a coordinates field."""
-    coordinates_obj: Annotated[
-        CoordinatesDict, Field(alias="coordinates", repr=False)
-    ]
+
+    coordinates_obj: Annotated[CoordinatesDict, Field(alias="coordinates", repr=False)]
     """Coordinates dictionary that identify the location of the action instance on the device."""
 
     @property
@@ -115,6 +117,7 @@ class CoordinatesPayloadMixin:
 
 class StatefulActionPayloadMixin:
     """Mixin class for payload models that have an optional state field."""
+
     state: int | None = None
     """Current state of the action.
 
@@ -135,9 +138,7 @@ ActionInstancePayloadT = TypeVar(
 )
 
 
-class ActionInstancePayloadEventMixin(
-    ActionInstanceEventMixin, Generic[ActionInstancePayloadT]
-):
+class ActionInstancePayloadEventMixin(ActionInstanceEventMixin, Generic[ActionInstancePayloadT]):
     """Mixin for action-instance event models with payloads that update action-instance context."""
 
     payload: ActionInstancePayloadT
@@ -159,8 +160,12 @@ class MultiActionPayloadMixin:
 
 
 # These need to be covariant, as the Mixin classes are never meant to be instantiated themselves, only inherited from.
-SingleActionPayload_co = TypeVar("SingleActionPayload_co", bound=SingleActionPayloadMixin, covariant=True)
-MultiActionPayload_co = TypeVar("MultiActionPayload_co", bound=MultiActionPayloadMixin, covariant=True)
+SingleActionPayload_co = TypeVar(
+    "SingleActionPayload_co", bound=SingleActionPayloadMixin, covariant=True
+)
+MultiActionPayload_co = TypeVar(
+    "MultiActionPayload_co", bound=MultiActionPayloadMixin, covariant=True
+)
 
 CardinalityDiscriminated = Annotated[
     Union[  # noqa: UP007

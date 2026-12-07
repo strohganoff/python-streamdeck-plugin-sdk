@@ -1,3 +1,5 @@
+"""Model touchscreen taps and their coordinates within encoder actions."""
+
 from __future__ import annotations
 
 from typing import Annotated, Literal

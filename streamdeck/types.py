@@ -1,3 +1,5 @@
+"""Define semantic identifier aliases and JSON-compatible plugin data types."""
+
 from __future__ import annotations
 
 from typing import TYPE_CHECKING

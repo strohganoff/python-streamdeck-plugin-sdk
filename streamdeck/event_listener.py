@@ -102,6 +102,7 @@ class EventListenerManager:
     """
 
     def __init__(self) -> None:
+        """Initialize an empty listener registry and its shared event queue."""
         self._listeners: list[_ListenerRegistration] = []
         self._event_queue: asyncio.Queue[str | bytes | _END_OF_STREAM] = asyncio.Queue()
         self._cleanup_started = False

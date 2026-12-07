@@ -1,3 +1,5 @@
+"""Verify plugin manager registration, dispatch, and cleanup with mocked dependencies."""
+
 import asyncio
 from collections.abc import AsyncIterator, Callable
 from unittest.mock import Mock, call

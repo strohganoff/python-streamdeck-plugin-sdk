@@ -1,3 +1,5 @@
+"""Create diagnostic actions that log or write received Stream Deck events."""
+
 from __future__ import annotations
 
 from logging import getLogger

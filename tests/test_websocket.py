@@ -16,7 +16,7 @@ from websockets.exceptions import (
     WebSocketException,
 )
 
-from streamdeck.event_listener import StopStreaming
+from streamdeck.event_listener import FatalStreamError, StopStreaming
 from streamdeck.websocket import WebSocketEventListener, WebSocketTransport
 
 
@@ -74,7 +74,7 @@ def test_listen_yields_frames_and_stops_on_connection_close(port_number: int) ->
     async def scenario() -> None:
         client = WebSocketTransport(port_number)
         connection = Mock()
-        connection.recv = AsyncMock(side_effect=["text", b"binary", ConnectionClosed(None, None)])
+        connection.recv = AsyncMock(side_effect=["text", b"binary", ConnectionClosedOK(None, None)])
         client._connection = connection
         received: list[str | bytes] = []
         # Preserve messages received before the listener signals shutdown.
@@ -86,86 +86,68 @@ def test_listen_yields_frames_and_stops_on_connection_close(port_number: int) ->
     asyncio.run(scenario())
 
 
-def test_listen_translates_websocket_errors_to_stop_streaming(port_number: int) -> None:
-    """Verify WebSocket receive errors request stream-wide shutdown."""
-
-    async def scenario() -> None:
-        client = WebSocketTransport(port_number)
-        connection = Mock()
-        connection.recv = AsyncMock(side_effect=WebSocketException("broken"))
-        client._connection = connection
-        with pytest.raises(StopStreaming):
-            async for _ in WebSocketEventListener(client).listen():
-                pass
-
-    asyncio.run(scenario())
-
-
-def test_listen_translates_unexpected_receive_errors_to_stop_streaming(
-    port_number: int,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Verify unexpected receive failures are logged and request stream-wide shutdown."""
-
-    async def scenario() -> None:
-        client = WebSocketTransport(port_number)
-        connection = Mock()
-        connection.recv = AsyncMock(side_effect=RuntimeError("unexpected receive failure"))
-        client._connection = connection
-        with pytest.raises(StopStreaming):
-            async for _ in WebSocketEventListener(client).listen():
-                pass
-
-    asyncio.run(scenario())
-
-    assert "Unexpected error while receiving from Stream Deck; stopping the runtime." in caplog.text
-
-
 @pytest.mark.parametrize(
-    ("error", "level", "message"),
+    "error",
     [
-        (
-            ConnectionClosedOK(None, None),
-            logging.DEBUG,
-            "Connection was closed normally, stopping the listener.",
-        ),
-        (
-            ConnectionClosedError(None, None),
-            logging.ERROR,
-            "Connection was terminated with an error.",
-        ),
-        (ConnectionClosed(None, None), logging.ERROR, "Connection was already closed."),
-        (
-            WebSocketException("broken"),
-            logging.ERROR,
-            "Connection closed due to an unexpected WebSocket error.",
-        ),
+        ConnectionClosedError(None, None),
+        ConnectionClosed(None, None),
+        WebSocketException("broken"),
+        RuntimeError("unexpected receive failure"),
     ],
 )
-def test_listen_logs_websocket_exception_type(
+def test_listen_translates_receive_errors_to_fatal_stream_error(
     port_number: int,
-    caplog: pytest.LogCaptureFixture,
-    error: WebSocketException,
-    level: int,
-    message: str,
+    error: Exception,
 ) -> None:
-    """Verify WebSocket exception types produce the expected log messages and levels."""
+    """Propagate abnormal receive failures and retain their original cause."""
 
     async def scenario() -> None:
-        client = WebSocketTransport(port_number)
+        transport = WebSocketTransport(port_number)
         connection = Mock()
         connection.recv = AsyncMock(side_effect=error)
-        client._connection = connection
+        transport._connection = connection
+
+        with pytest.raises(FatalStreamError) as caught:
+            await anext(WebSocketEventListener(transport).listen())
+
+        assert caught.value.__cause__ is error
+
+    asyncio.run(scenario())
+
+
+def test_listen_logs_normal_closure(
+    port_number: int,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Log normal closure and request graceful shutdown."""
+
+    async def scenario() -> None:
+        transport = WebSocketTransport(port_number)
+        connection = Mock()
+        connection.recv = AsyncMock(side_effect=ConnectionClosedOK(None, None))
+        transport._connection = connection
+
         with pytest.raises(StopStreaming):
-            async for _ in WebSocketEventListener(client).listen():
-                pass
+            await anext(WebSocketEventListener(transport).listen())
 
     caplog.set_level(logging.DEBUG, logger="streamdeck.websocket")
     asyncio.run(scenario())
+    assert "Connection was closed normally, stopping the listener." in caplog.text
 
-    record = next(record for record in caplog.records if record.name == "streamdeck.websocket")
-    assert record.levelno == level
-    assert record.message == message
+
+def test_listen_preserves_cancellation(port_number: int) -> None:
+    """Do not translate cancellation into a fatal stream failure."""
+
+    async def scenario() -> None:
+        transport = WebSocketTransport(port_number)
+        connection = Mock()
+        connection.recv = AsyncMock(side_effect=asyncio.CancelledError)
+        transport._connection = connection
+
+        with pytest.raises(asyncio.CancelledError):
+            await anext(WebSocketEventListener(transport).listen())
+
+    asyncio.run(scenario())
 
 
 def test_websocket_context_groups_body_and_close_failures(port_number: int) -> None:

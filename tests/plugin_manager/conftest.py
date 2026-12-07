@@ -17,7 +17,7 @@ async def _empty_event_stream() -> AsyncIterator[str]:
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Callable
 
     import pytest_mock
 
@@ -25,21 +25,25 @@ if TYPE_CHECKING:
 
 
 @pytest.fixture
-def plugin_manager(port_number: int, plugin_registration_uuid: str) -> PluginManager:
-    """Fixture that provides a configured instance of PluginManager for testing.
+def plugin_manager_factory(
+    port_number: int, plugin_registration_uuid: str
+) -> Callable[[], PluginManager]:
+    """Provide a factory for constructing a manager after test patches are installed."""
+    def _create_plugin_manager() -> PluginManager:
+        return PluginManager(
+            port=port_number,
+            plugin_uuid="test-plugin-uuid",
+            plugin_registration_uuid=plugin_registration_uuid,
+            register_event="registerPlugin",
+        )
 
-    Returns:
-        PluginManager: An instance of PluginManager with test parameters.
-    """
-    plugin_uuid = "test-plugin-uuid"
-    register_event = "registerPlugin"
+    return _create_plugin_manager
 
-    return PluginManager(
-        port=port_number,
-        plugin_uuid=plugin_uuid,
-        plugin_registration_uuid=plugin_registration_uuid,
-        register_event=register_event,
-    )
+
+@pytest.fixture
+def plugin_manager(plugin_manager_factory: Callable[[], PluginManager]) -> PluginManager:
+    """Provide a configured instance of PluginManager for testing."""
+    return plugin_manager_factory()
 
 
 @pytest.fixture(autouse=True)
@@ -65,7 +69,7 @@ def patch_websocket_client(monkeypatch: pytest.MonkeyPatch) -> Mock:
     mock_websocket_client.__aenter__.return_value = mock_websocket_client
     mock_websocket_client.__aexit__.return_value = False
 
-    monkeypatch.setattr("streamdeck.manager.WebSocketClient", (lambda *args, **kwargs: mock_websocket_client))
+    monkeypatch.setattr("streamdeck.manager.WebSocketClient", lambda *args, **kwargs: mock_websocket_client)
 
     return mock_websocket_client
 
@@ -116,7 +120,7 @@ def mock_event_listener_manager_with_fake_events(patch_event_listener_manager: M
     Returns:
         tuple: Mocked instance of EventListenerManager, and a list of fake event messages.
     """
-    # Create a list of fake event messages, and convert them to json strings to be passed back by the client.listen() method.
+    # Convert the fake event messages to JSON strings for the listener manager to yield.
     fake_event_messages: list[events.EventBase] = [
         KeyDownEventFactory.build(action="my-fake-action-uuid"),
     ]

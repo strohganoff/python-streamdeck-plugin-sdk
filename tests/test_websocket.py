@@ -109,7 +109,7 @@ def test_listen_translates_unexpected_receive_errors_to_stop_streaming(
         (ConnectionClosedOK(None, None), logging.DEBUG, "Connection was closed normally, stopping the client."),
         (ConnectionClosedError(None, None), logging.ERROR, "Connection was terminated with an error."),
         (ConnectionClosed(None, None), logging.ERROR, "Connection was already closed."),
-        (WebSocketException("broken"), logging.ERROR, "Connection is closed due to an unexpected WebSocket error."),
+        (WebSocketException("broken"), logging.ERROR, "Connection closed due to an unexpected WebSocket error."),
     ],
 )
 def test_listen_logs_websocket_exception_type(

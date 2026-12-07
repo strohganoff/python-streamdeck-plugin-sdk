@@ -16,13 +16,18 @@ stops each listener and cancels and awaits its associated task.
 from __future__ import annotations
 
 import asyncio
+import sys
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from logging import getLogger
 from typing import TYPE_CHECKING
 
-from exceptiongroup import ExceptionGroup
 from typing_extensions import sentinel
+
+
+if sys.version_info < (3, 11):
+    # ExceptionGroup is built in starting with Python 3.11.
+    from exceptiongroup import ExceptionGroup
 
 
 if TYPE_CHECKING:
@@ -203,7 +208,7 @@ class EventListenerManager:
             ExceptionGroup: One or more ordinary listener cleanup failures.
         """
         logger.info("Starting event stream.")
-        primary_error: BaseException | None = None
+        completed_normally = False
         try:
             for registration in self._listeners:
                 registration.task = asyncio.create_task(
@@ -217,14 +222,12 @@ class EventListenerManager:
                 if not isinstance(item, (str, bytes)):
                     raise TypeError(f"Unexpected event queue item: {item!r}")
                 yield item
-        except BaseException as exc:
-            primary_error = exc
-            raise
+            completed_normally = True
         finally:
             try:
                 await self.stop()
             except BaseException:
-                if primary_error is None:
+                if completed_normally:
                     raise
 
 

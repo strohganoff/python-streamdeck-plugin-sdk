@@ -84,7 +84,7 @@ class WebSocketClient(EventListener):
             elif isinstance(exc, ConnectionClosed):
                 logger.exception("Connection was already closed.")
             else:
-                logger.exception("Connection is closed due to an unexpected WebSocket error.")
+                logger.exception("Connection closed due to an unexpected WebSocket error.")
 
             raise StopStreaming from None
         except Exception:

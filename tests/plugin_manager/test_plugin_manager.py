@@ -1,6 +1,5 @@
 import asyncio
-from collections.abc import AsyncIterator
-from typing import cast
+from collections.abc import AsyncIterator, Callable
 from unittest.mock import Mock, call
 
 import pytest
@@ -13,35 +12,6 @@ from streamdeck.models.events import (  #, event_adapter
     DEFAULT_EVENT_NAMES,
     EventBase,
 )
-
-
-@pytest.fixture
-def _spy_handlers_registry_get_event_handlers(
-    mocker: pytest_mock.MockerFixture, plugin_manager: PluginManager
-) -> None:
-    """Fixture that wraps and spies on the get_event_handlers method of the handlers_registry.
-
-    Args:
-        mocker: pytest-mock's mocker fixture.
-        plugin_manager: PluginManager fixture.
-
-    Returns:
-        None
-    """
-    mocker.spy(plugin_manager._handlers_registry, "get_event_handlers")
-
-
-@pytest.fixture
-def _spy_event_adapter_validate_json(mocker: pytest_mock.MockerFixture) -> None:
-    """Fixture that wraps and spies on the event_adapter.validate_json method.
-
-    Args:
-        mocker: pytest-mock's mocker fixture.
-
-    Returns:
-        None
-    """
-    mocker.spy(EventAdapter, "validate_json")
 
 
 def test_plugin_manager_register_action(plugin_manager: PluginManager) -> None:
@@ -152,13 +122,18 @@ def test_plugin_manager_adds_websocket_event_listener(
 @pytest.mark.usefixtures("patch_websocket_client")
 def test_plugin_manager_process_event(
     mock_event_listener_manager_with_fake_events: tuple[Mock, list[EventBase]],
-    _spy_handlers_registry_get_event_handlers: None,  # This fixture must come after mock_event_listener_manager_with_fake_events to ensure monkeypatching occurs.
-    _spy_event_adapter_validate_json: None,  # This fixture must come after mock_event_listener_manager_with_fake_events to ensure monkeypatching occurs.
-    plugin_manager: PluginManager,   # This fixture must come after patch_event_listener_manager and spy-fixtures to ensure things are mocked and spied correctly.
+    mocker: pytest_mock.MockerFixture,
+    plugin_manager_factory: Callable[[], PluginManager],
 ) -> None:
     """Test that PluginManager processes events correctly, calling event_adapter.validate_json and handlers_registry.get_event_handlers."""
     mock_event_listener_mgr, fake_event_messages = mock_event_listener_manager_with_fake_events
     fake_event_message = fake_event_messages[0]
+
+    # Construct the manager after all fixture patches have been installed.
+    plugin_manager = plugin_manager_factory()
+    assert plugin_manager._event_listener_manager is mock_event_listener_mgr
+    validate_json_spy = mocker.spy(EventAdapter, "validate_json")
+    get_event_handlers_spy = mocker.spy(plugin_manager._handlers_registry, "get_event_handlers")
 
     asyncio.run(plugin_manager.run())
 
@@ -167,15 +142,13 @@ def test_plugin_manager_process_event(
     mock_event_listener_mgr.event_stream.assert_called_once()
 
     # Check that the event_adapter.validate_json method was called with the stub json string returned by listen().
-    spied_event_adapter__validate_json = cast("Mock", EventAdapter.validate_json)
     # Since this is an instance method, the first argument is the instance itself.
-    spied_event_adapter__validate_json.assert_called_once_with(plugin_manager._event_adapter, fake_event_message.model_dump_json())
+    validate_json_spy.assert_called_once_with(plugin_manager._event_adapter, fake_event_message.model_dump_json())
     # Check that the validate_json method returns the same event type model as the fake_event_message.
-    assert spied_event_adapter__validate_json.spy_return == fake_event_message
+    assert validate_json_spy.spy_return == fake_event_message
 
     # Startup validation inspects registered event bindings before dispatch queries for this event.
-    spied_handlers_registry__get_event_handlers = cast("Mock", plugin_manager._handlers_registry.get_event_handlers)
-    assert spied_handlers_registry__get_event_handlers.call_args_list == [
+    assert get_event_handlers_spy.call_args_list == [
         call(event_name=fake_event_message.event, event_action_uuid=fake_event_message.action),
     ]
 

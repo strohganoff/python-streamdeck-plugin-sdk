@@ -4,10 +4,10 @@ from typing import TYPE_CHECKING, cast
 from unittest.mock import create_autospec
 
 import pytest
+
 from streamdeck.event_handlers.actions import Action, GlobalAction
 from streamdeck.event_handlers.registry import HandlersRegistry
 from streamdeck.models.events.common import ActionInstanceEventMixin
-
 from tests.test_utils.fake_event_factories import (
     ApplicationDidLaunchEventFactory,
     DeviceDidConnectFactory,
@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from unittest.mock import Mock
 
     from polyfactory.factories.pydantic_factory import ModelFactory
+
     from streamdeck.models import events
 
 

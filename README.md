@@ -83,6 +83,7 @@ Use the `.on()` method to register event handlers for specific events.
 def handle_key_down(event_data):
     print("Key Down event received:", event_data)
 
+
 @my_action.on("willAppear")
 def handle_will_appear(event_data):
     print("Will Appear event received:", event_data)
@@ -120,6 +121,7 @@ scope = "Plugin"
 ```python
 # my_plugin/dependencies.py
 api_client = ApiClient()
+
 
 def resolve_api_client(event_data):
     return api_client
@@ -331,14 +333,17 @@ my_action = Action(uuid="com.example.myplugin.myaction")
 # Define your global action
 my_global_action = GlobalAction()
 
+
 # Register event handlers for regular action
 @my_action.on("applicationDidLaunch")
 def handle_application_did_launch(event_data: events.ApplicationDidLaunch):
     logger.debug("Application Did Launch event received: %s", event_data)
 
+
 @my_action.on("keyDown")
 def handle_key_down(event_data: events.KeyDown):
     logger.debug("Key Down event received: %s", event_data)
+
 
 # Register event handlers for global action
 @my_global_action.on("keyDown")

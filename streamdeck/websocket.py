@@ -10,6 +10,7 @@ The `StreamDeckCommandSender` builds command payloads and delegates sending
 to this client; connection setup and cleanup remain owned by the runtime via
 the client's async context manager.
 """
+
 from __future__ import annotations
 
 import json
@@ -88,7 +89,9 @@ class WebSocketClient(EventListener):
 
             raise StopStreaming from None
         except Exception:
-            logger.exception("Unexpected error while receiving from Stream Deck; stopping the runtime.")
+            logger.exception(
+                "Unexpected error while receiving from Stream Deck; stopping the runtime."
+            )
             raise StopStreaming from None
 
     async def start(self) -> None:
@@ -96,7 +99,9 @@ class WebSocketClient(EventListener):
         try:
             self._client = await connect(uri=f"ws://localhost:{self._port}")
         except ConnectionRefusedError:
-            logger.exception("Failed to connect to the WebSocket server. Make sure Stream Deck is running.")
+            logger.exception(
+                "Failed to connect to the WebSocket server. Make sure Stream Deck is running."
+            )
             raise
 
     async def stop(self) -> None:

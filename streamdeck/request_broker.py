@@ -138,7 +138,7 @@ class RequestBroker:
         if pending.future.done():
             return False
 
-        pending.future.set_result(cast("ResponseEventT", event))
+        pending.future.set_result(event)
         return True
 
     def fail_all(self, error: Exception) -> None:

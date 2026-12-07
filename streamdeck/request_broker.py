@@ -18,19 +18,37 @@ if TYPE_CHECKING:
 logger = getLogger("streamdeck.request_broker")
 
 ResponseEventT = TypeVar("ResponseEventT", bound=EventBase)
+"""Event type expected to resolve a pending request."""
 
 
 @dataclass
 class _PendingRequest(Generic[ResponseEventT]):
+    """Store the response details for one outstanding command request."""
+
     response_type: type[ResponseEventT]
+    """Event class expected to resolve this request."""
+
     context: str | None
+    """Optional context value that the response event must match."""
+
     future: asyncio.Future[ResponseEventT]
+    """Future completed when the matching event arrives or the request fails."""
 
 
 class AsyncEventSender(Protocol):
     """Narrow transport capability used by the request broker."""
 
-    async def send_event(self, data: dict[str, JsonValue]) -> None: ...
+    async def send_event(self, data: dict[str, JsonValue]) -> None:
+        """Send a command event through the active transport.
+
+        Args:
+            data: JSON-compatible command event payload to send.
+
+        Returns:
+            None: This operation completes after the transport accepts the
+                payload for sending.
+        """
+        ...
 
 
 class RequestBroker:
@@ -42,6 +60,12 @@ class RequestBroker:
     """
 
     def __init__(self, sender: AsyncEventSender) -> None:
+        """Initialize the broker with the capability used to send commands.
+
+        Args:
+            sender: Async sender that forwards command payloads to the active
+                WebSocket transport.
+        """
         self._sender = sender
         self._pending: dict[UUID4, _PendingRequest[EventBase]] = {}
 

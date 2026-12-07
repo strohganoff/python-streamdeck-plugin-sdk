@@ -209,9 +209,11 @@ class PluginManager:
             self.register_event_listener(WebSocketEventListener(transport))
             await command_sender.send_action_registration(register_event=self._register_event)
 
-            async with self._event_listener_manager:
-                async with aclosing(self._stream_event_data()) as event_data_stream:
-                    async for data in event_data_stream:
-                        await self._dispatch_event(data)
+            async with (
+                self._event_listener_manager,
+                aclosing(self._stream_event_data()) as event_data_stream,
+            ):
+                async for data in event_data_stream:
+                    await self._dispatch_event(data)
 
         logger.info("PluginManager has stopped processing events.")

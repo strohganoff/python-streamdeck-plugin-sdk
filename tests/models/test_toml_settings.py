@@ -1,5 +1,3 @@
-"""Verify plugin configuration sources, CLI overrides, and module discovery."""
-
 import json
 import sys
 from pathlib import Path
@@ -12,26 +10,22 @@ from streamdeck.models.configs import StreamDeckToolConfig
 
 
 @pytest.fixture(autouse=True)
-def plugin_working_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """Isolate configuration loading from the real working directory and CLI arguments."""
+def plugin_working_directory(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(sys, "argv", ["streamdeck"])
 
 
-def with_cli_actions(actions: list[str]):
-    """Load plugin configuration with an explicit CLI action-script list."""
+def with_cli_actions(actions):
     return StreamDeckToolConfig(_cli_parse_args=["--action-scripts", json.dumps(actions)])
 
 
-def write_config(tmp_path: Path, text: str):
-    """Write the supplied TOML text to the temporary plugin configuration file."""
+def write_config(tmp_path, text):
     path = tmp_path / "pyproject.toml"
     path.write_text(text)
     return path
 
 
-def test_discovery_and_load_isolation(tmp_path: Path):
-    """Verify discovered actions and listeners remain isolated between config loads."""
+def test_discovery_and_load_isolation(tmp_path):
     from tests.data.dummy_event_listener import DummyEvent, DummyEventListener
     from tests.data.test_action1 import test_action1
 
@@ -47,10 +41,7 @@ def test_discovery_and_load_isolation(tmp_path: Path):
     assert test_action1 in config.actions
 
 
-def test_cli_and_toml_sources_and_no_implicit_inputs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    """Verify only CLI and TOML sources supply plugin module settings."""
+def test_cli_and_toml_sources_and_no_implicit_inputs(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     write_config(tmp_path, "[tool.streamdeck]\naction_scripts = []\n")
     monkeypatch.setenv("ACTION_SCRIPTS", '["does.not.exist"]')
@@ -73,8 +64,7 @@ def test_cli_and_toml_sources_and_no_implicit_inputs(
     ]
 
 
-def test_cli_override_before_import(tmp_path: Path):
-    """Verify CLI action overrides replace invalid TOML modules before import."""
+def test_cli_override_before_import(tmp_path):
     from tests.data.test_action1 import test_action1
 
     write_config(tmp_path, '[tool.streamdeck]\naction_scripts=["does.not.exist"]\n')
@@ -84,8 +74,7 @@ def test_cli_override_before_import(tmp_path: Path):
 
 
 @pytest.mark.parametrize("flag", ["--event-listener", "--event-listener-modules"])
-def test_cli_listener_modules_replace_toml_before_import(tmp_path: Path, flag: str):
-    """Verify either listener flag replaces invalid TOML listeners before import."""
+def test_cli_listener_modules_replace_toml_before_import(tmp_path, flag):
     from tests.data.dummy_event_listener import DummyEvent, DummyEventListener
 
     write_config(
@@ -100,10 +89,9 @@ def test_cli_listener_modules_replace_toml_before_import(tmp_path: Path, flag: s
         StreamDeckToolConfig()
 
 
-def test_repeated_listener_aliases_combine_in_one_override(tmp_path: Path):
-    """Verify repeated listener aliases combine into a single ordered CLI override."""
-    from streamdeck.websocket import WebSocketClient
+def test_repeated_listener_aliases_combine_in_one_override(tmp_path):
     from tests.data.dummy_event_listener import DummyEventListener
+    from streamdeck.websocket import WebSocketEventListener
 
     write_config(
         tmp_path,
@@ -121,11 +109,10 @@ def test_repeated_listener_aliases_combine_in_one_override(tmp_path: Path):
         "tests.data.dummy_event_listener",
         "streamdeck.websocket",
     ]
-    assert config.event_listeners == [DummyEventListener, WebSocketClient]
+    assert config.event_listeners == [DummyEventListener, WebSocketEventListener]
 
 
-def test_cli_listener_override_retains_toml_actions(tmp_path: Path):
-    """Verify overriding listeners leaves TOML-defined actions intact."""
+def test_cli_listener_override_retains_toml_actions(tmp_path):
     from tests.data.test_action1 import test_action1
 
     write_config(tmp_path, '[tool.streamdeck]\naction_scripts=["tests.data.test_action1"]\n')
@@ -138,8 +125,7 @@ def test_cli_listener_override_retains_toml_actions(tmp_path: Path):
     assert config.actions == [test_action1]
 
 
-def test_filtered_cli_accepts_repeated_actions_and_ignores_host_args(tmp_path: Path):
-    """Verify repeated action flags are combined while unrelated host arguments are ignored."""
+def test_filtered_cli_accepts_repeated_actions_and_ignores_host_args(tmp_path):
     from tests.data.test_action1 import test_action1
     from tests.data.test_action2 import test_action2, test_global_action1
 
@@ -162,10 +148,7 @@ def test_filtered_cli_accepts_repeated_actions_and_ignores_host_args(tmp_path: P
 
 
 @pytest.mark.parametrize("flag", ["--help", "-h"])
-def test_filtered_cli_help_exposes_only_module_options(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], flag: str
-):
-    """Verify configuration help exposes module options but not launcher debug options."""
+def test_filtered_cli_help_exposes_only_module_options(tmp_path, capsys, flag):
     write_config(tmp_path, "[tool.streamdeck]\naction_scripts=[]\n")
     with pytest.raises(SystemExit) as exc:
         StreamDeckToolConfig(_cli_parse_args=[flag])
@@ -177,8 +160,7 @@ def test_filtered_cli_help_exposes_only_module_options(
     assert "--debug" not in help_text
 
 
-def test_missing_section_with_cli_values(tmp_path: Path):
-    """Verify CLI actions suffice when the Stream Deck TOML section is absent."""
+def test_missing_section_with_cli_values(tmp_path):
     write_config(tmp_path, '[project]\nname="example"\n')
     with pytest.raises(ValidationError):
         StreamDeckToolConfig()
@@ -186,22 +168,19 @@ def test_missing_section_with_cli_values(tmp_path: Path):
 
 
 def test_missing_file_uses_cli_or_reports_missing_fields():
-    """Verify an absent TOML file requires actions unless supplied on the CLI."""
     with pytest.raises(ValidationError):
         StreamDeckToolConfig()
     assert len(with_cli_actions(["tests.data.test_action1"]).actions) == 1
 
 
-def test_failed_cli_load_does_not_affect_next_load(tmp_path: Path):
-    """Verify a failed CLI module import does not affect a subsequent load."""
+def test_failed_cli_load_does_not_affect_next_load(tmp_path):
     write_config(tmp_path, "[tool.streamdeck]\naction_scripts=[]\n")
     with pytest.raises(ValidationError):
         with_cli_actions(["does.not.exist"])
     assert StreamDeckToolConfig().actions == []
 
 
-def test_only_working_directory_toml_is_used(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """Verify configuration is restricted to the current working directory."""
+def test_only_working_directory_toml_is_used(tmp_path, monkeypatch):
     write_config(tmp_path, "[tool.streamdeck]\naction_scripts=[]\n")
     child = tmp_path / "child"
     child.mkdir()
@@ -211,8 +190,7 @@ def test_only_working_directory_toml_is_used(tmp_path: Path, monkeypatch: pytest
 
 
 @pytest.mark.parametrize("value", ["42", '"module"', '["does.not.exist"]'])
-def test_invalid_module_values(tmp_path: Path, value: str):
-    """Verify malformed or unimportable action module settings are rejected."""
+def test_invalid_module_values(tmp_path, value):
     write_config(tmp_path, "[tool.streamdeck]\naction_scripts=" + value)
     with pytest.raises(ValidationError):
         StreamDeckToolConfig()

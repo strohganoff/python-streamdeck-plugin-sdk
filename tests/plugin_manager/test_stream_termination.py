@@ -1,12 +1,17 @@
 """Verify fatal WebSocket stream termination through the real listener manager."""
 
 import asyncio
+import sys
 from unittest.mock import Mock
 
 import pytest
 
 from streamdeck.event_listener import FatalStreamError
 from streamdeck.manager import PluginManager
+
+
+if sys.version_info < (3, 11):
+    from exceptiongroup import ExceptionGroup
 
 
 def test_fatal_websocket_failure_unwinds_runtime(
@@ -29,8 +34,10 @@ def test_fatal_websocket_failure_unwinds_runtime(
     async def scenario() -> None:
         await asyncio.wait_for(plugin_manager.run(), timeout=1)
 
-    with pytest.raises(FatalStreamError) as caught:
+    with pytest.raises(ExceptionGroup) as caught:
         asyncio.run(scenario())
 
-    assert caught.value.__cause__ is error
+    (failure,) = caught.value.exceptions
+    assert isinstance(failure, FatalStreamError)
+    assert failure.__cause__ is error
     patch_websocket_transport.__aexit__.assert_awaited_once()

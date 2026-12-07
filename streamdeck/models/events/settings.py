@@ -57,9 +57,8 @@ class GlobalSettingsPayload(ConfiguredBaseModel, SettingsPayloadMixin):
     """Additional information about the didReceiveGlobalSettings event that occurred."""
 
 
-class DidReceiveGlobalSettings(
-    EventBase[Literal["didReceiveGlobalSettings"]], RequestCorrelationMixin
-):
+# Keep the generic base on one line for Pydantic docstring extraction on Python 3.10/3.11.
+class DidReceiveGlobalSettings(EventBase[Literal["didReceiveGlobalSettings"]], RequestCorrelationMixin):  # fmt: skip
     """Occurs when the plugin receives the global settings from the Stream Deck."""
 
     payload: GlobalSettingsPayload

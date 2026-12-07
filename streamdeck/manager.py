@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import inspect
-from contextlib import AsyncExitStack, aclosing
+from contextlib import aclosing
 from logging import getLogger
 from typing import TYPE_CHECKING
 
@@ -18,7 +18,7 @@ from streamdeck.event_listener import EventListener, EventListenerManager
 from streamdeck.models.events.adapter import EventAdapter
 from streamdeck.models.events.common import ActionInstanceEventMixin
 from streamdeck.utils.logging import configure_streamdeck_logger
-from streamdeck.websocket import WebSocketClient
+from streamdeck.websocket import WebSocketEventListener, WebSocketTransport
 
 
 if TYPE_CHECKING:
@@ -112,14 +112,13 @@ class PluginManager:
                 event_name,
             )
 
-    def register_event_listener(self, listener: EventListener, *, manage_cleanup: bool = True) -> None:
+    def register_event_listener(self, listener: EventListener) -> None:
         """Register an event listener with the PluginManager, and add its event models to the event adapter.
 
         Args:
             listener (EventListener): The event listener to register.
-            manage_cleanup: Whether the listener manager owns the listener's stop hook.
         """
-        self._event_listener_manager.add_listener(listener, manage_cleanup=manage_cleanup)
+        self._event_listener_manager.add_listener(listener)
 
         for event_model in listener.event_models:
             self._event_adapter.add_model(event_model)
@@ -195,9 +194,9 @@ class PluginManager:
             TypeError: If a registered handler requires a parameter with no stored injectable value.
             ExceptionGroup: If ordinary runtime and cleanup failures occur together, or listener cleanup fails.
         """
-        client = WebSocketClient(port=self._port)
+        transport = WebSocketTransport(port=self._port)
         command_sender = StreamDeckCommandSender(
-            client, plugin_registration_uuid=self._registration_uuid
+            transport, plugin_registration_uuid=self._registration_uuid
         )
         self._injectable_handler_param_store.register(
             "command_sender",
@@ -206,20 +205,13 @@ class PluginManager:
         )
         self._validate_registered_handler_signatures()
 
-        async with AsyncExitStack() as startup:
-            # Preserve cleanup of pre-registered listeners if connection or
-            # registration fails before the listener lifecycle can begin.
-            startup.push_async_exit(self._event_listener_manager.__aexit__)
-            async with client:
-                # The client owns the connection; the manager owns its receive task.
-                self.register_event_listener(client, manage_cleanup=False)
-                await command_sender.send_action_registration(register_event=self._register_event)
+        async with transport:
+            self.register_event_listener(WebSocketEventListener(transport))
+            await command_sender.send_action_registration(register_event=self._register_event)
 
-                # Transfer cleanup responsibility to the explicit listener scope.
-                startup.pop_all()
-                async with self._event_listener_manager:
-                    async with aclosing(self._stream_event_data()) as event_data_stream:
-                        async for data in event_data_stream:
-                            await self._dispatch_event(data)
+            async with self._event_listener_manager:
+                async with aclosing(self._stream_event_data()) as event_data_stream:
+                    async for data in event_data_stream:
+                        await self._dispatch_event(data)
 
         logger.info("PluginManager has stopped processing events.")

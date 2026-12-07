@@ -147,6 +147,7 @@ def test_stop_groups_multiple_listener_cleanup_errors() -> None:
         manager = EventListenerManager()
         manager.add_listener(FailingStopListener("first stop failed"))
         manager.add_listener(FailingStopListener("second stop failed"))
+        await manager.start()
 
         with pytest.raises(Exception, match="Event listener cleanup failed") as exc_info:
             await manager.stop()
@@ -233,6 +234,7 @@ def test_cleanup_does_not_group_base_exceptions() -> None:
         manager = EventListenerManager()
         manager.add_listener(CancelledStopListener([]))
         manager.add_listener(FailingStopListener([]))
+        await manager.start()
 
         with pytest.raises(asyncio.CancelledError):
             await manager.stop()
@@ -308,29 +310,16 @@ def test_explicit_lifecycle_owns_listener_tasks() -> None:
     asyncio.run(scenario())
 
 
-def test_context_exit_only_awaits_externally_owned_listener_task() -> None:
-    """Leave resources owned by an outer context untouched."""
+def test_stop_before_start_leaves_registered_listeners_untouched() -> None:
+    """Registration alone does not transfer ownership of listener resources."""
 
     async def scenario() -> None:
         manager = EventListenerManager()
-        started = asyncio.Event()
-        finished = asyncio.Event()
-
-        class ExternalListener(ListListener):
-            async def listen(self) -> AsyncIterator[str]:
-                started.set()
-                try:
-                    await asyncio.Event().wait()
-                finally:
-                    finished.set()
-                yield "unreachable"
-
-        listener = ExternalListener([])
-        manager.add_listener(listener, manage_cleanup=False)
-        async with manager:
-            await asyncio.wait_for(started.wait(), timeout=1)
-        assert finished.is_set()
+        listener = ListListener([])
+        manager.add_listener(listener)
+        await manager.stop()
         assert not listener.stopped
+        assert manager._listeners[0].task is None
 
     asyncio.run(scenario())
 
@@ -359,7 +348,7 @@ def test_context_preserves_body_cancellation_when_cleanup_fails(
 
 
 def test_start_rolls_back_partial_task_creation(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A failure starting a later listener still cleans up every registration."""
+    """A failure starting a later listener rolls back the tasks already created."""
 
     async def scenario() -> None:
         manager = EventListenerManager()
@@ -382,7 +371,7 @@ def test_start_rolls_back_partial_task_creation(monkeypatch: pytest.MonkeyPatch)
         task = manager._listeners[0].task
         assert task is not None and task.done()
         assert first.stopped
-        assert second.stopped
+        assert not second.stopped
 
     asyncio.run(scenario())
 

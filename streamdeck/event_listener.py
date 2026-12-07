@@ -10,7 +10,7 @@ A listener may raise `StopStreaming` to request shutdown of the merged stream.
 Normal completion or an unexpected failure only ends that listener; the
 manager keeps the stream open until a listener requests stream-wide shutdown
 or the consumer exits the managed lifecycle. During cleanup, the manager
-cancels and awaits each task and stops the listeners whose resources it owns.
+cancels and awaits each started task and stops its listener.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ if sys.version_info < (3, 11):
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Awaitable
+    from collections.abc import AsyncIterator
     from types import TracebackType
     from typing import ClassVar
 
@@ -62,36 +62,26 @@ class _ListenerRegistration:
 
     listener: EventListener
     task: asyncio.Task[None] | None = None
-    manage_cleanup: bool = True
 
     async def cleanup(self) -> list[BaseException]:
         """Stop this listener and await its task, collecting either failure."""
-        operations: list[Awaitable[None]] = []
-        if self.manage_cleanup:
-            operations.append(self.listener.stop())
         task = self.task
+        if task is None:
+            return []
 
-        # If this registration has a task, then ensure that it gets stopped
-        if task is not None:
-            if not task.done():
-                task.cancel()
-            operations.append(task)
+        if not task.done():
+            task.cancel()
 
-        results = await asyncio.gather(*operations, return_exceptions=True)
+        stop_result, task_result = await asyncio.gather(
+            self.listener.stop(), task, return_exceptions=True
+        )
         errors: list[BaseException] = []
-
-        if self.manage_cleanup:
-            listener_stop_result = results[0]
-            if isinstance(listener_stop_result, BaseException):
-                errors.append(listener_stop_result)
-
-        if task is not None:
-            task_result = results[-1]
-            if isinstance(task_result, BaseException) and not isinstance(
-                task_result, asyncio.CancelledError
-            ):
-                errors.append(task_result)
-
+        if isinstance(stop_result, BaseException):
+            errors.append(stop_result)
+        if isinstance(task_result, BaseException) and not isinstance(
+            task_result, asyncio.CancelledError
+        ):
+            errors.append(task_result)
         return errors
 
 
@@ -116,7 +106,7 @@ class EventListenerManager:
         self._cleanup_complete = False
         self._stop_lock = asyncio.Lock()
 
-    def add_listener(self, listener: EventListener, *, manage_cleanup: bool = True) -> None:
+    def add_listener(self, listener: EventListener) -> None:
         """Register a listener before the manager starts.
 
         Listeners must be registered before :meth:`start` runs. Their
@@ -125,16 +115,13 @@ class EventListenerManager:
 
         Args:
             listener: The async event source to add to the merged stream.
-            manage_cleanup: Whether the manager owns the listener's stop hook.
-                If false, the manager only owns the listener's task; an outer
-                resource scope must release the listener's resources.
 
         Raises:
             RuntimeError: If the manager has already started or begun shutdown.
         """
         if self._started or self._stop_requested:
             raise RuntimeError("Cannot register listeners after startup or shutdown.")
-        self._listeners.append(_ListenerRegistration(listener, manage_cleanup=manage_cleanup))
+        self._listeners.append(_ListenerRegistration(listener))
 
     async def start(self) -> None:
         """Start the registered listener tasks, rolling back partial startup.
@@ -207,7 +194,7 @@ class EventListenerManager:
         the manager can await task completion during cleanup.
 
         Args:
-            registration: The event source and its cleanup ownership.
+            registration: The event source and its task.
         """
         listener = registration.listener
         try:
@@ -222,16 +209,16 @@ class EventListenerManager:
             logger.exception(
                 "Unexpected error in listener %s. Stopping just this listener.", listener
             )
-            if registration.manage_cleanup:
-                try:
-                    await listener.stop()
-                except Exception:
-                    logger.exception("Failed to stop listener %s after its failure.", listener)
+            try:
+                await listener.stop()
+            except Exception:
+                logger.exception("Failed to stop listener %s after its failure.", listener)
 
     async def stop(self) -> None:
-        """Stop owned listeners and wait for their tasks to finish.
+        """Stop started listeners and wait for their tasks to finish.
 
-        Every owned stop hook is attempted, even if another hook fails.
+        Every started listener's stop hook is attempted, even if another fails.
+        Registered listeners without a task have not entered the managed lifecycle.
         Concurrent shutdown calls are serialized. Once cleanup has returned
         its outcomes, subsequent calls do nothing. If awaiting cleanup is
         interrupted, a later call can retry it.
@@ -348,7 +335,9 @@ class EventListener(ABC):
 
         The event listener manager calls this during normal stream termination
         and cancellation, then waits for the listener task to finish. This
-        hook must be safe to call repeatedly and after partial startup. It
+        hook must be safe to call repeatedly and after partial startup.
+        Resources acquired before the listener is started belong to their
+        acquiring scope, not the listener manager. It
         should release resources even when the listener's iterator is blocked
         on I/O.
         """

@@ -10,7 +10,7 @@ import pytest
 
 from streamdeck.event_listener import EventListenerManager
 from streamdeck.manager import PluginManager
-from streamdeck.websocket import WebSocketClient
+from streamdeck.websocket import WebSocketTransport
 from tests.test_utils.fake_event_factories import KeyDownEventFactory
 
 
@@ -57,27 +57,27 @@ def mock_streamdeck_logger(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def patch_websocket_client(monkeypatch: pytest.MonkeyPatch) -> Mock:
-    """Fixture that uses pytest's MonkeyPatch to mock WebSocketClient for the PluginManager run method.
+def patch_websocket_transport(monkeypatch: pytest.MonkeyPatch) -> Mock:
+    """Mock the WebSocket transport constructed by the plugin manager.
 
-    The mocked WebSocketClient can be given fake event messages to yield when listen() is called:
-      ```patch_websocket_client.listen.return_value = [fake_event_json1, fake_event_json2, ...]```
+    The mocked transport can return inbound frames from receive() and record
+    outbound payloads sent through send_event().
 
     Args:
         monkeypatch: pytest's monkeypatch fixture.
 
     Returns:
-        Mock: Mocked instance of WebSocketClient
+        Mock: Mocked instance of WebSocketTransport
     """
-    mock_websocket_client: Mock = create_autospec(WebSocketClient, spec_set=True)
-    mock_websocket_client.__aenter__.return_value = mock_websocket_client
-    mock_websocket_client.__aexit__.return_value = False
+    mock_websocket_transport: Mock = create_autospec(WebSocketTransport, spec_set=True)
+    mock_websocket_transport.__aenter__.return_value = mock_websocket_transport
+    mock_websocket_transport.__aexit__.return_value = False
 
     monkeypatch.setattr(
-        "streamdeck.manager.WebSocketClient", lambda *args, **kwargs: mock_websocket_client
+        "streamdeck.manager.WebSocketTransport", lambda *args, **kwargs: mock_websocket_transport
     )
 
-    return mock_websocket_client
+    return mock_websocket_transport
 
 
 @pytest.fixture

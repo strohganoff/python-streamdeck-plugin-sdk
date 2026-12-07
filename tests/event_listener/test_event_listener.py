@@ -369,7 +369,8 @@ def test_start_rolls_back_partial_task_creation(monkeypatch: pytest.MonkeyPatch)
                 pytest.fail("Startup unexpectedly succeeded")
 
         task = manager._listeners[0].task
-        assert task is not None and task.done()
+        assert task is not None
+        assert task.done()
         assert first.stopped
         assert not second.stopped
 

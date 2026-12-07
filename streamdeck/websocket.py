@@ -26,7 +26,6 @@ from websockets.exceptions import (
     WebSocketException,
 )
 
-
 from streamdeck.event_listener import EventListener, StopStreaming
 from streamdeck.models.events import DEFAULT_EVENT_MODELS
 

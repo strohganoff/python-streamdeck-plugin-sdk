@@ -1,3 +1,5 @@
+"""Verify command sender injection and settings-response handling in plugin handlers."""
+
 from __future__ import annotations
 
 import asyncio
@@ -24,7 +26,6 @@ if TYPE_CHECKING:
     from streamdeck.models import events
 
 
-
 def create_event_handler(include_command_sender_param: bool = False) -> EventHandlerFunc:
     """Create a dummy event handler function that matches the EventHandlerFunc TypeAlias.
 
@@ -35,12 +36,15 @@ def create_event_handler(include_command_sender_param: bool = False) -> EventHan
         Callable[[events.EventBase], None] | Callable[[events.EventBase, StreamDeckCommandSender], None]: A dummy event handler function.
     """
     if not include_command_sender_param:
+
         def dummy_handler_without_cmd_sender(event_data: events.EventBase) -> None:
             """Dummy event handler function that matches the EventHandlerFunc TypeAlias without `command_sender` param."""
 
         return dummy_handler_without_cmd_sender
 
-    def dummy_handler_with_cmd_sender(event_data: events.EventBase, command_sender: StreamDeckCommandSender) -> None:
+    def dummy_handler_with_cmd_sender(
+        event_data: events.EventBase, command_sender: StreamDeckCommandSender
+    ) -> None:
         """Dummy event handler function that matches the EventHandlerFunc TypeAlias with `command_sender` param."""
 
     return dummy_handler_with_cmd_sender
@@ -105,6 +109,7 @@ def test_manager_validates_and_resolves_custom_store_value(plugin_manager: Plugi
 
 def test_manager_rejects_required_param_without_provider(plugin_manager: PluginManager) -> None:
     """Required handler parameters must have a provider in the manager's store."""
+
     def handler(event_data: events.EventBase, missing_value: object) -> None:
         pass
 
@@ -124,7 +129,9 @@ def test_manager_rejects_required_param_without_provider(plugin_manager: PluginM
         )
 
 
-def test_dispatch_awaits_async_handlers_in_registration_sequence(plugin_manager: PluginManager) -> None:
+def test_dispatch_awaits_async_handlers_in_registration_sequence(
+    plugin_manager: PluginManager,
+) -> None:
     """Async handlers finish before the next matching handler begins."""
     calls: list[str] = []
 
@@ -141,7 +148,10 @@ def test_dispatch_awaits_async_handlers_in_registration_sequence(plugin_manager:
         calls.append("sync")
 
     plugin_manager.register_action(action)
-    plugin_manager._handlers_registry.get_event_handlers = lambda **_kwargs: [async_handler, sync_handler]
+    plugin_manager._handlers_registry.get_event_handlers = lambda **_kwargs: [
+        async_handler,
+        sync_handler,
+    ]
     asyncio.run(plugin_manager._dispatch_event(Mock(event="applicationDidLaunch")))
 
     assert calls == ["async-start", "async-end", "sync"]
@@ -175,11 +185,15 @@ def test_run_manager_events_handled_with_correct_params(
     action = Action(fake_event_message.action)
 
     # Create a mock event handler with the `command_sender` parameter and register it with the action for an event type.
-    mock_event_handler_with_cmd_sender: Mock = create_autospec(create_event_handler(include_command_sender_param=True), spec_set=True)
+    mock_event_handler_with_cmd_sender: Mock = create_autospec(
+        create_event_handler(include_command_sender_param=True), spec_set=True
+    )
     action.on("keyDown")(mock_event_handler_with_cmd_sender)
 
     # Create a mock event handler without the `command_sender` parameter and register it with the action for an event type.
-    mock_event_handler_without_cmd_sender: Mock = create_autospec(create_event_handler(include_command_sender_param=False), spec_set=True)
+    mock_event_handler_without_cmd_sender: Mock = create_autospec(
+        create_event_handler(include_command_sender_param=False), spec_set=True
+    )
     action.on("keyDown")(mock_event_handler_without_cmd_sender)
 
     plugin_manager.register_action(action)
@@ -190,7 +204,9 @@ def test_run_manager_events_handled_with_correct_params(
 
     # Ensure that mocked event handlers were called with the correct params, binding the `command_sender` parameter if defined in the handler's signature.
     mock_event_handler_without_cmd_sender.assert_called_once_with(fake_event_message)
-    mock_event_handler_with_cmd_sender.assert_called_once_with(fake_event_message, mock_command_sender)
+    mock_event_handler_with_cmd_sender.assert_called_once_with(
+        fake_event_message, mock_command_sender
+    )
 
 
 def test_handler_can_await_settings_before_response_dispatch(
@@ -198,6 +214,8 @@ def test_handler_can_await_settings_before_response_dispatch(
     patch_event_listener_manager: Mock,
     plugin_manager: PluginManager,
 ) -> None:
+    """Verify a waiting handler receives its settings response before normal event dispatch."""
+
     async def scenario() -> None:
         key_down = KeyDownEventFactory.build()
         action = Action(key_down.action)
@@ -214,12 +232,14 @@ def test_handler_can_await_settings_before_response_dispatch(
                 assert data["context"] == key_down.context
                 request_id = data["id"]
                 assert isinstance(request_id, str)
-                responses.put_nowait(DidReceiveSettingsFactory.build(
-                    id=UUID(request_id),
-                    action=key_down.action,
-                    context=key_down.context,
-                    device=key_down.device,
-                ))
+                responses.put_nowait(
+                    DidReceiveSettingsFactory.build(
+                        id=UUID(request_id),
+                        action=key_down.action,
+                        context=key_down.context,
+                        device=key_down.device,
+                    )
+                )
 
         @action.on("keyDown")
         async def request_settings(

@@ -8,6 +8,7 @@ from unittest.mock import Mock
 import pytest
 
 from streamdeck.command_sender import StreamDeckCommandSender
+from streamdeck.request_broker import RequestBroker
 from streamdeck.websocket import WebSocketTransport
 
 
@@ -21,7 +22,7 @@ def mock_client() -> Mock:
 def command_sender(mock_client: Mock, plugin_registration_uuid: str) -> StreamDeckCommandSender:
     """Fixture to provide an instance of StreamDeckCommandSender with a mocked client."""
     return StreamDeckCommandSender(
-        client=mock_client, plugin_registration_uuid=plugin_registration_uuid
+        request_broker=RequestBroker(mock_client), plugin_registration_uuid=plugin_registration_uuid
     )
 
 

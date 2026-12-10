@@ -320,6 +320,12 @@ def test_stop_before_start_leaves_registered_listeners_untouched() -> None:
         await manager.stop()
         assert not listener.stopped
         assert manager._listeners[0].task is None
+        with pytest.raises(RuntimeError, match="cannot be started again"):
+            await manager.start()
+        with pytest.raises(RuntimeError, match="Cannot register"):
+            manager.add_listener(ListListener([]))
+        with pytest.raises(RuntimeError, match="has been stopped"):
+            await anext(manager.event_stream())
 
     asyncio.run(scenario())
 
@@ -459,13 +465,76 @@ def test_interrupted_stop_can_be_retried() -> None:
         with pytest.raises(asyncio.CancelledError):
             await shutdown
 
-        assert not manager._cleanup_complete
+        with pytest.raises(RuntimeError, match="cannot be started again"):
+            await manager.start()
+        with pytest.raises(RuntimeError, match="has been stopped"):
+            await anext(manager.event_stream())
         stop.side_effect = None
         await manager.stop()
-        assert manager._cleanup_complete
         assert stop.await_count == 2
         await manager.stop()
         assert stop.await_count == 2
+
+    asyncio.run(scenario())
+
+
+def test_empty_manager_is_single_use() -> None:
+    """Lifecycle state must not depend on the presence of listener tasks."""
+
+    async def scenario() -> None:
+        manager = EventListenerManager()
+        async with manager:
+            with pytest.raises(RuntimeError, match="cannot be started again"):
+                await manager.start()
+            with pytest.raises(RuntimeError, match="Cannot register"):
+                manager.add_listener(ListListener([]))
+
+        with pytest.raises(RuntimeError, match="cannot be started again"):
+            await manager.start()
+        with pytest.raises(RuntimeError, match="has been stopped"):
+            await anext(manager.event_stream())
+
+    asyncio.run(scenario())
+
+
+def test_concurrent_stop_calls_wait_for_one_cleanup() -> None:
+    """Concurrent callers wait for cleanup rather than invoking it twice."""
+
+    async def scenario() -> None:
+        manager = EventListenerManager()
+        cleanup_started = asyncio.Event()
+        finish_cleanup = asyncio.Event()
+        second_entered = asyncio.Event()
+        listener = ListListener([])
+
+        async def blocking_stop() -> None:
+            cleanup_started.set()
+            await finish_cleanup.wait()
+
+        stop = AsyncMock(side_effect=blocking_stop)
+        listener.stop = stop
+        manager.add_listener(listener)
+        await manager.start()
+
+        async def second_stop() -> None:
+            second_entered.set()
+            await manager.stop()
+
+        first = asyncio.create_task(manager.stop())
+        await asyncio.wait_for(cleanup_started.wait(), timeout=1)
+        second = asyncio.create_task(second_stop())
+        await asyncio.wait_for(second_entered.wait(), timeout=1)
+
+        assert not second.done()
+        with pytest.raises(RuntimeError, match="Cannot register"):
+            manager.add_listener(ListListener([]))
+        with pytest.raises(RuntimeError, match="has been stopped"):
+            await anext(manager.event_stream())
+
+        finish_cleanup.set()
+        await asyncio.wait_for(asyncio.gather(first, second), timeout=1)
+        await manager.stop()
+        stop.assert_awaited_once()
 
     asyncio.run(scenario())
 

@@ -19,6 +19,7 @@ import asyncio
 import sys
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from enum import Enum, auto
 from logging import getLogger
 from typing import TYPE_CHECKING
 
@@ -85,6 +86,15 @@ class _ListenerRegistration:
         return errors
 
 
+class _LifecycleState(Enum):
+    """Mutually exclusive states of the single-use listener manager."""
+
+    NEW = auto()
+    RUNNING = auto()
+    STOPPING = auto()
+    STOPPED = auto()
+
+
 class EventListenerManager:
     """Coordinate event listeners and expose their output as one async stream.
 
@@ -101,9 +111,7 @@ class EventListenerManager:
         """Initialize an empty listener registry and its shared event queue."""
         self._listeners: list[_ListenerRegistration] = []
         self._event_queue: asyncio.Queue[str | bytes | _END_OF_STREAM] = asyncio.Queue()
-        self._started = False
-        self._stop_requested = False
-        self._cleanup_complete = False
+        self._state = _LifecycleState.NEW
         self._stop_lock = asyncio.Lock()
 
     def add_listener(self, listener: EventListener) -> None:
@@ -119,7 +127,7 @@ class EventListenerManager:
         Raises:
             RuntimeError: If the manager has already started or begun shutdown.
         """
-        if self._started or self._stop_requested:
+        if self._state is not _LifecycleState.NEW:
             raise RuntimeError("Cannot register listeners after startup or shutdown.")
         self._listeners.append(_ListenerRegistration(listener))
 
@@ -130,9 +138,9 @@ class EventListenerManager:
             RuntimeError: If this single-use manager has already started or stopped.
             ExceptionGroup: If startup and rollback both raise ordinary exceptions.
         """
-        if self._started or self._stop_requested:
+        if self._state is not _LifecycleState.NEW:
             raise RuntimeError("The event listener manager cannot be started again.")
-        self._started = True
+        self._state = _LifecycleState.RUNNING
         logger.info("Starting event stream.")
         try:
             for registration in self._listeners:
@@ -239,9 +247,14 @@ class EventListenerManager:
             ExceptionGroup: One or more ordinary listener cleanup failures.
             BaseException: A cancellation or other non-Exception cleanup failure.
         """
-        self._stop_requested = True
+        if self._state is _LifecycleState.STOPPED:
+            return
+
+        # Reject new work immediately, even while waiting for the cleanup lock.
+        self._state = _LifecycleState.STOPPING
         async with self._stop_lock:
-            if self._cleanup_complete:
+            # Another caller may have completed cleanup while we waited.
+            if self._state is _LifecycleState.STOPPED:
                 return
 
             ordinary_errors: list[Exception] = []
@@ -264,7 +277,8 @@ class EventListenerManager:
                     elif first_base_exception is None:
                         first_base_exception = error
 
-            self._cleanup_complete = True
+            # Interrupted cleanup leaves the state as STOPPING so it can be retried.
+            self._state = _LifecycleState.STOPPED
             if first_base_exception is not None:
                 raise first_base_exception
             if ordinary_errors:
@@ -294,9 +308,9 @@ class EventListenerManager:
         Raises:
             RuntimeError: If the manager has already begun shutdown.
         """
-        if self._stop_requested:
+        if self._state in (_LifecycleState.STOPPING, _LifecycleState.STOPPED):
             raise RuntimeError("The event listener manager has been stopped.")
-        if self._started:
+        if self._state is _LifecycleState.RUNNING:
             async for item in self._iter_messages():
                 yield item
         else:

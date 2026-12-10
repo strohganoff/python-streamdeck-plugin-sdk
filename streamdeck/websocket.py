@@ -19,14 +19,9 @@ from logging import getLogger
 from typing import TYPE_CHECKING
 
 from websockets.asyncio.client import connect
-from websockets.exceptions import (
-    ConnectionClosed,
-    ConnectionClosedError,
-    ConnectionClosedOK,
-    WebSocketException,
-)
+from websockets.exceptions import ConnectionClosedOK
 
-from streamdeck.event_listener import EventListener, StopStreaming
+from streamdeck.event_listener import EventListener, FatalStreamError, StopStreaming
 from streamdeck.models.events import DEFAULT_EVENT_MODELS
 
 
@@ -154,22 +149,11 @@ class WebSocketEventListener(EventListener):
         try:
             while True:
                 yield await self._transport.receive()
-        except WebSocketException as exc:
-            if isinstance(exc, ConnectionClosedOK):
-                logger.debug("Connection was closed normally, stopping the listener.")
-            elif isinstance(exc, ConnectionClosedError):
-                logger.exception("Connection was terminated with an error.")
-            elif isinstance(exc, ConnectionClosed):
-                logger.exception("Connection was already closed.")
-            else:
-                logger.exception("Connection closed due to an unexpected WebSocket error.")
-
+        except ConnectionClosedOK:
+            logger.debug("Connection was closed normally, stopping the listener.")
             raise StopStreaming from None
-        except Exception:
-            logger.exception(
-                "Unexpected error while receiving from Stream Deck; stopping the runtime."
-            )
-            raise StopStreaming from None
+        except Exception as exc:
+            raise FatalStreamError("Failed to receive events from Stream Deck.") from exc
 
     async def stop(self) -> None:
         """The runtime owns the transport; listener tasks are stopped by cancellation."""

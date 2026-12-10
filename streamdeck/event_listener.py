@@ -6,8 +6,9 @@ their JSON messages through a shared stream, where the plugin runtime can
 validate and dispatch them alongside built-in events. Listener event models
 are registered separately by `PluginManager`.
 
-A listener may raise `StopStreaming` to request shutdown of the merged stream.
-Normal completion or an unexpected failure only ends that listener; the
+A listener may raise `StopStreaming` for graceful shutdown of the merged
+stream or `FatalStreamError` for exceptional shutdown.
+Normal completion or another ordinary failure only ends that listener; the
 manager keeps the stream open until a listener requests stream-wide shutdown
 or the consumer exits the managed lifecycle. During cleanup, the manager
 cancels and awaits each started task and stops its listener.
@@ -54,6 +55,14 @@ class StopStreaming(Exception):  # noqa: N818
     plugin runtime should shut down. The listener manager treats it as a
     stream-wide control signal rather than logging it as an unexpected
     listener failure.
+    """
+
+
+class FatalStreamError(Exception):
+    """Signal that the complete merged event stream must fail.
+
+    Raise this from an essential listener when the runtime cannot continue.
+    The manager propagates it to the stream consumer in queue order.
     """
 
 
@@ -110,7 +119,9 @@ class EventListenerManager:
     def __init__(self) -> None:
         """Initialize an empty listener registry and its shared event queue."""
         self._listeners: list[_ListenerRegistration] = []
-        self._event_queue: asyncio.Queue[str | bytes | _END_OF_STREAM] = asyncio.Queue()
+        self._event_queue: asyncio.Queue[str | bytes | _END_OF_STREAM | FatalStreamError] = (
+            asyncio.Queue()
+        )
         self._state = _LifecycleState.NEW
         self._stop_lock = asyncio.Lock()
 
@@ -209,8 +220,9 @@ class EventListenerManager:
 
         A normal return simply ends this listener's task; it does not end the
         merged stream. `StopStreaming` places the manager's end-of-stream
-        sentinel in the shared queue. Any other exception is logged and
-        isolated to this listener. Cancellation is allowed to propagate so
+        sentinel in the shared queue. `FatalStreamError` is forwarded to the
+        stream consumer. Other ordinary exceptions are logged and isolated
+        to this listener. Cancellation is allowed to propagate so
         the manager can await task completion during cleanup.
 
         Args:
@@ -223,6 +235,8 @@ class EventListenerManager:
         except StopStreaming:
             logger.debug("Event listener requested to stop streaming.")
             await self._event_queue.put(_END_OF_STREAM)
+        except FatalStreamError as exc:
+            await self._event_queue.put(exc)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -285,11 +299,13 @@ class EventListenerManager:
                 raise ExceptionGroup("Event listener cleanup failed", ordinary_errors)
 
     async def _iter_messages(self) -> AsyncIterator[str | bytes]:
-        """Consume queued messages until a listener requests shutdown."""
+        """Consume messages in queue order until the first terminal signal."""
         while True:
             item = await self._event_queue.get()
             if item is _END_OF_STREAM:
                 return
+            if isinstance(item, FatalStreamError):
+                raise item
             if not isinstance(item, (str, bytes)):
                 raise TypeError(f"Unexpected event queue item: {item!r}")
             yield item
@@ -307,6 +323,7 @@ class EventListenerManager:
 
         Raises:
             RuntimeError: If the manager has already begun shutdown.
+            FatalStreamError: If a listener reports a fatal stream failure.
         """
         if self._state in (_LifecycleState.STOPPING, _LifecycleState.STOPPED):
             raise RuntimeError("The event listener manager has been stopped.")
@@ -351,7 +368,8 @@ class EventListener(ABC):
             A JSON message that can be validated against `event_models`.
 
         Raises:
-            StopStreaming: To request termination of the entire merged stream.
+            StopStreaming: To request graceful termination of the entire merged stream.
+            FatalStreamError: To terminate the entire merged stream exceptionally.
             asyncio.CancelledError: When the runtime is shutting down.
         """
 

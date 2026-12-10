@@ -195,7 +195,13 @@ def test_plugin_manager_stops_listeners_before_closing_websocket(
 
     asyncio.run(plugin_manager.run())
 
-    assert calls == ["register", "start listeners", "stop listeners", "close broker", "close client"]
+    assert calls == [
+        "register",
+        "start listeners",
+        "stop listeners",
+        "close broker",
+        "close client",
+    ]
     patch_event_listener_manager.stop.assert_awaited_once()
 
 

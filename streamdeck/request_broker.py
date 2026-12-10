@@ -12,7 +12,10 @@ from streamdeck.models.events import EventBase
 
 
 if TYPE_CHECKING:
+    from types import TracebackType
+
     from pydantic import UUID4, JsonValue
+    from typing_extensions import Self
 
 
 logger = getLogger("streamdeck.request_broker")
@@ -56,7 +59,8 @@ class RequestBroker:
 
     The broker observes validated events from the runtime's event router. It
     forwards outbound messages through its sender, but does not read from the
-    WebSocket or consume events from normal dispatch.
+    WebSocket or consume events from normal dispatch. Its managed lifetime
+    ends outstanding response waits without closing the transport.
     """
 
     def __init__(self, sender: AsyncEventSender) -> None:
@@ -68,6 +72,20 @@ class RequestBroker:
         """
         self._sender = sender
         self._pending: dict[UUID4, _PendingRequest[EventBase]] = {}
+        self._response_stream_error: Exception | None = None
+
+    async def __aenter__(self) -> Self:
+        """Enter the managed lifetime of the broker."""
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
+        """Fail outstanding requests on exit without suppressing failures."""
+        self.close()
 
     async def send_event(self, data: dict[str, JsonValue]) -> None:
         """Send a one-way command through the active WebSocket transport."""
@@ -85,7 +103,14 @@ class RequestBroker:
 
         The waiter is installed before ``send`` is awaited so an immediate
         response cannot arrive before the request is registered.
+
+        Raises:
+            RuntimeError: If response delivery has ended.
         """
+        if self._response_stream_error is not None:
+            msg = "The response stream is no longer available."
+            raise RuntimeError(msg) from self._response_stream_error
+
         if timeout is not None and timeout <= 0:
             raise ValueError("timeout must be greater than zero or None")
 
@@ -141,8 +166,23 @@ class RequestBroker:
         pending.future.set_result(event)
         return True
 
-    def fail_all(self, error: Exception) -> None:
-        """Fail every outstanding request, such as when the runtime shuts down."""
+    def end_response_stream(self, error: Exception) -> None:
+        """Fail outstanding requests and reject new waits without disabling sends."""
+        if self._response_stream_error is None:
+            self._response_stream_error = error
+            self._fail_pending_requests(error)
+
+    def close(self) -> None:
+        """End response delivery when the managed broker lifetime ends."""
+        self.end_response_stream(
+            RuntimeError("The plugin runtime stopped before the request completed.")
+        )
+
+    def _fail_pending_requests(self, error: Exception) -> None:
+        """Fail every outstanding request and empty the registry."""
+        if not self._pending:
+            return
+
         pending_requests = list(self._pending.values())
         self._pending.clear()
         for pending in pending_requests:

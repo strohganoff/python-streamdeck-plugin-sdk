@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from streamdeck.event_stream_processor import EventStreamProcessor, WorkerCancelledError
+from streamdeck.models.events.settings import DidReceiveGlobalSettings
 from streamdeck.request_broker import AsyncEventSender, RequestBroker
 from tests.test_utils.fake_event_factories import KeyDownEventFactory
 
@@ -43,15 +44,10 @@ def test_processor_reads_ahead_and_dispatches_in_order() -> None:
             handled.append(event)
 
         await asyncio.wait_for(
-
             EventStreamProcessor(RequestBroker(AsyncMock(spec=AsyncEventSender)), dispatch).run(
-
                 events()
-
             ),
-
             timeout=1,
-
         )
         assert handled == [first, second]
 
@@ -192,5 +188,51 @@ def test_router_failure_cancels_dispatcher() -> None:
 
         assert caught.value.exceptions == (error,)
         assert dispatch_finished.is_set()
+
+    asyncio.run(scenario())
+
+
+def test_stream_end_fails_pending_and_later_requests_before_dispatch_finishes() -> None:
+    """The dispatcher can drain without hanging on a response that cannot arrive."""
+
+    async def scenario() -> None:
+        sender = AsyncMock(spec=AsyncEventSender)
+        broker = RequestBroker(sender)
+        sent = asyncio.Event()
+        handled: list[EventBase] = []
+
+        async def send(_data: object) -> None:
+            sent.set()
+
+        sender.send_event.side_effect = send
+
+        async def events() -> AsyncGenerator[EventBase, None]:
+            yield KeyDownEventFactory.build()
+            await sent.wait()
+            yield KeyDownEventFactory.build()
+
+        async def request() -> DidReceiveGlobalSettings:
+            return await broker.request(
+                response_type=DidReceiveGlobalSettings,
+                context=None,
+                command={"event": "getGlobalSettings", "context": "registration"},
+                timeout=None,
+            )
+
+        async def dispatch(event: EventBase) -> None:
+            if not handled:
+                with pytest.raises(RuntimeError, match="event stream ended"):
+                    await request()
+            else:
+                with pytest.raises(RuntimeError, match="response stream is no longer available"):
+                    await request()
+            handled.append(event)
+
+        async with broker:
+            await asyncio.wait_for(EventStreamProcessor(broker, dispatch).run(events()), timeout=1)
+
+        assert len(handled) == 2
+        sender.send_event.assert_awaited_once()
+        assert not broker._pending
 
     asyncio.run(scenario())

@@ -64,10 +64,10 @@ class EventStreamProcessor:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            self._request_broker.fail_all(exc)
+            self._request_broker.end_response_stream(exc)
             raise
         else:
-            self._request_broker.fail_all(
+            self._request_broker.end_response_stream(
                 RuntimeError("The event stream ended before the request completed.")
             )
             await dispatch_queue.put(_END_DISPATCH)

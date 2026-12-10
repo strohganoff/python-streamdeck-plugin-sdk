@@ -72,6 +72,7 @@ class RequestBroker:
         """
         self._sender = sender
         self._pending: dict[UUID4, _PendingRequest[EventBase]] = {}
+        # None while responses are available; otherwise the first termination reason.
         self._response_stream_error: Exception | None = None
 
     async def __aenter__(self) -> Self:
@@ -167,10 +168,21 @@ class RequestBroker:
         return True
 
     def end_response_stream(self, error: Exception) -> None:
-        """Fail outstanding requests and reject new waits without disabling sends."""
-        if self._response_stream_error is None:
-            self._response_stream_error = error
-            self._fail_pending_requests(error)
+        """Fail outstanding requests and reject new waits without disabling sends.
+
+        The event router can stop before the dispatcher finishes handling queued
+        events. Failing pending requests alone would allow a later handler to
+        start a new wait for a response that can no longer arrive. Record the
+        termination error immediately so those requests fail instead of hanging.
+
+        Preserve the first termination reason on repeated calls, including
+        when the broker's context exits after the response stream has ended.
+        """
+        if self._response_stream_error is not None:
+            return
+
+        self._response_stream_error = error
+        self._fail_pending_requests(error)
 
     def close(self) -> None:
         """End response delivery when the managed broker lifetime ends."""

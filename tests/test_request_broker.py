@@ -171,13 +171,14 @@ def test_broker_context_exit_fails_pending_requests(exceptional_exit: bool) -> N
 
 
 def test_response_stream_end_rejects_new_waits_but_allows_sends() -> None:
-    """Response termination persists even when there are no pending requests."""
+    """Preserve response termination and its original cause even when no requests are pending."""
 
     async def scenario() -> None:
         sender = AsyncMock(spec=AsyncEventSender)
         broker = RequestBroker(sender)
         error = RuntimeError("stream ended")
         broker.end_response_stream(error)
+        broker.close()
 
         with pytest.raises(RuntimeError, match="response stream is no longer available") as caught:
             await broker.request(

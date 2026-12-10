@@ -207,19 +207,14 @@ class PluginManager:
         )
         self._validate_registered_handler_signatures()
 
-        try:
-            async with transport:
-                self.register_event_listener(WebSocketEventListener(transport))
-                await command_sender.send_action_registration(register_event=self._register_event)
+        async with transport, request_broker:
+            self.register_event_listener(WebSocketEventListener(transport))
+            await command_sender.send_action_registration(register_event=self._register_event)
 
-                async with self._event_listener_manager:
-                    await EventStreamProcessor(
-                        request_broker=request_broker,
-                        dispatch=self._dispatch_event,
-                    ).run(self._stream_event_data())
-        finally:
-            request_broker.fail_all(
-                RuntimeError("The plugin runtime stopped before the request completed.")
-            )
+            async with self._event_listener_manager:
+                await EventStreamProcessor(
+                    request_broker=request_broker,
+                    dispatch=self._dispatch_event,
+                ).run(self._stream_event_data())
 
         logger.info("PluginManager has stopped processing events.")

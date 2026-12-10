@@ -118,3 +118,79 @@ def test_unsolicited_response_has_no_id() -> None:
     )
     assert response.id is None
     assert not broker.resolve(response)
+
+
+@pytest.mark.parametrize("exceptional_exit", [False, True])
+def test_broker_context_exit_fails_pending_requests(exceptional_exit: bool) -> None:
+    """Context exit fails pending requests without replacing an active body error."""
+
+    async def scenario() -> None:
+        sender = AsyncMock(spec=AsyncEventSender)
+        broker = RequestBroker(sender)
+        sent = asyncio.Event()
+        body_error = RuntimeError("body failed")
+
+        async def send(_data: dict[str, JsonValue]) -> None:
+            sent.set()
+
+        sender.send_event.side_effect = send
+
+        request_task: asyncio.Task[DidReceiveGlobalSettings] | None = None
+
+        async def request() -> DidReceiveGlobalSettings:
+            return await broker.request(
+                response_type=DidReceiveGlobalSettings,
+                context=None,
+                command={"event": "getGlobalSettings", "context": "registration"},
+                timeout=None,
+            )
+
+        async def use_broker() -> None:
+            nonlocal request_task
+            async with broker as entered:
+                assert entered is broker
+                request_task = asyncio.create_task(request())
+                await asyncio.wait_for(sent.wait(), timeout=1)
+                if exceptional_exit:
+                    raise body_error
+
+        if exceptional_exit:
+            with pytest.raises(RuntimeError, match="body failed") as caught:
+                await use_broker()
+            assert caught.value is body_error
+        else:
+            await use_broker()
+
+        assert request_task is not None
+        with pytest.raises(RuntimeError, match="runtime stopped before the request completed"):
+            await asyncio.wait_for(request_task, timeout=1)
+        assert not broker._pending
+        broker.close()
+
+    asyncio.run(scenario())
+
+
+def test_response_stream_end_rejects_new_waits_but_allows_sends() -> None:
+    """Response termination persists even when there are no pending requests."""
+
+    async def scenario() -> None:
+        sender = AsyncMock(spec=AsyncEventSender)
+        broker = RequestBroker(sender)
+        error = RuntimeError("stream ended")
+        broker.end_response_stream(error)
+
+        with pytest.raises(RuntimeError, match="response stream is no longer available") as caught:
+            await broker.request(
+                response_type=DidReceiveGlobalSettings,
+                context=None,
+                command={"event": "getGlobalSettings", "context": "registration"},
+                timeout=None,
+            )
+        assert caught.value.__cause__ is error
+        sender.send_event.assert_not_awaited()
+
+        command: dict[str, JsonValue] = {"event": "getGlobalSettings", "context": "registration"}
+        await broker.send_event(command)
+        sender.send_event.assert_awaited_once_with(command)
+
+    asyncio.run(scenario())

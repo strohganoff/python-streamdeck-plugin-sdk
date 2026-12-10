@@ -170,6 +170,8 @@ async def handle_key_down(event_data, command_sender):
 The response deadline starts after the command is sent and defaults to five
 seconds. Use `timeout` to choose a different duration in seconds. If no matching
 response arrives before the deadline, the getter raises `TimeoutError`.
+If the incoming event stream ends, outstanding waits fail and new response
+waits are rejected instead of waiting for a response that can no longer arrive.
 
 The waiting handler can receive the response before the SDK dispatches the
 same event and updates the context cache. Read `response.payload.settings` for

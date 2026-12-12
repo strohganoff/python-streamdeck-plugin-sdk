@@ -689,7 +689,6 @@ def test_failure_cleanup_and_manager_shutdown_do_not_overlap() -> None:
 @pytest.mark.parametrize("first_is_fatal", [False, True])
 def test_terminal_signal_prevents_later_queue_items(first_is_fatal: bool) -> None:
     """The first terminal signal preserves earlier messages and rejects later items."""
-
     first_error = FatalStreamError("first fatal failure")
 
     async def scenario() -> None:

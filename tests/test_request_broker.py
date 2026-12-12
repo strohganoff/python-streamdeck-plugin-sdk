@@ -246,3 +246,55 @@ def test_failed_response_future_is_observed_if_send_does_not_finish(
         assert not broker._pending
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("timeout", [None, 5.0])
+def test_response_stream_end_does_not_interrupt_in_progress_send(
+    timeout: float | None,
+) -> None:
+    """Observe response termination after an in-progress send completes."""
+
+    async def scenario() -> None:
+        sender = AsyncMock(spec=AsyncEventSender)
+        broker = RequestBroker(sender)
+        send_started = asyncio.Event()
+        finish_send = asyncio.Event()
+        send_finished = asyncio.Event()
+        stream_error = RuntimeError("stream ended")
+
+        async def send(_data: dict[str, JsonValue]) -> None:
+            send_started.set()
+            await finish_send.wait()
+            send_finished.set()
+
+        sender.send_event.side_effect = send
+        task = asyncio.create_task(
+            broker.request(
+                response_type=DidReceiveGlobalSettings,
+                context=None,
+                command={"event": "getGlobalSettings", "context": "registration"},
+                timeout=timeout,
+            )
+        )
+        await asyncio.wait_for(send_started.wait(), timeout=1)
+        (pending,) = broker._pending.values()
+
+        broker.end_response_stream(stream_error)
+        assert pending.future.done()
+        assert pending.future.exception() is stream_error
+        assert not broker._pending
+
+        # Give the request a chance to react to response termination.
+        await asyncio.sleep(0)
+        assert not task.done()
+        assert not send_finished.is_set()
+
+        finish_send.set()
+        with pytest.raises(RuntimeError, match="stream ended") as caught:
+            await asyncio.wait_for(task, timeout=1)
+        assert caught.value is stream_error
+        assert send_finished.is_set()
+        sender.send_event.assert_awaited_once()
+        assert not broker._pending
+
+    asyncio.run(scenario())

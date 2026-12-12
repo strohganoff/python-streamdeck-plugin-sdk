@@ -103,7 +103,10 @@ class RequestBroker:
         """Register a waiter, send its command, and await its matching event.
 
         The waiter is installed before ``send`` is awaited so an immediate
-        response cannot arrive before the request is registered.
+        response cannot arrive before the request is registered. The response
+        deadline starts after sending. Ending response delivery fails the waiter
+        without interrupting an in-progress send; a send failure or cancellation
+        takes precedence over the response failure.
 
         Raises:
             RuntimeError: If response delivery has ended.

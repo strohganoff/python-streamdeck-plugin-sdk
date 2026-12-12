@@ -5,10 +5,13 @@ from __future__ import annotations
 import asyncio
 import sys
 from typing import TYPE_CHECKING
+from unittest.mock import AsyncMock
 
 import pytest
 
 from streamdeck.event_stream_processor import EventStreamProcessor, WorkerCancelledError
+from streamdeck.models.events.settings import DidReceiveGlobalSettings
+from streamdeck.request_broker import AsyncEventSender, RequestBroker
 from tests.test_utils.fake_event_factories import KeyDownEventFactory
 
 
@@ -40,7 +43,12 @@ def test_processor_reads_ahead_and_dispatches_in_order() -> None:
                 assert not handled
             handled.append(event)
 
-        await asyncio.wait_for(EventStreamProcessor(dispatch).run(events()), timeout=1)
+        await asyncio.wait_for(
+            EventStreamProcessor(RequestBroker(AsyncMock(spec=AsyncEventSender)), dispatch).run(
+                events()
+            ),
+            timeout=1,
+        )
         assert handled == [first, second]
 
     asyncio.run(scenario())
@@ -64,7 +72,12 @@ def test_dispatch_failure_closes_the_event_source() -> None:
             raise error
 
         with pytest.raises(ExceptionGroup) as captured:
-            await asyncio.wait_for(EventStreamProcessor(dispatch).run(events()), timeout=1)
+            await asyncio.wait_for(
+                EventStreamProcessor(RequestBroker(AsyncMock(spec=AsyncEventSender)), dispatch).run(
+                    events()
+                ),
+                timeout=1,
+            )
 
         assert captured.value.exceptions == (error,)
         assert source_closed.is_set()
@@ -100,7 +113,7 @@ def test_independent_worker_cancellation_stops_processor(cancelled_worker: str) 
             finally:
                 dispatch_finished.set()
 
-        processor = EventStreamProcessor(dispatch)
+        processor = EventStreamProcessor(RequestBroker(AsyncMock(spec=AsyncEventSender)), dispatch)
         with pytest.raises(ExceptionGroup) as caught:
             await asyncio.wait_for(processor.run(events()), timeout=1)
 
@@ -135,7 +148,7 @@ def test_external_processor_cancellation_is_preserved() -> None:
             finally:
                 dispatch_finished.set()
 
-        processor = EventStreamProcessor(dispatch)
+        processor = EventStreamProcessor(RequestBroker(AsyncMock(spec=AsyncEventSender)), dispatch)
         task = asyncio.create_task(processor.run(events()))
         await asyncio.wait_for(dispatch_started.wait(), timeout=1)
         task.cancel()
@@ -169,11 +182,115 @@ def test_router_failure_cancels_dispatcher() -> None:
             finally:
                 dispatch_finished.set()
 
-        processor = EventStreamProcessor(dispatch)
+        processor = EventStreamProcessor(RequestBroker(AsyncMock(spec=AsyncEventSender)), dispatch)
         with pytest.raises(ExceptionGroup) as caught:
             await asyncio.wait_for(processor.run(events()), timeout=1)
 
         assert caught.value.exceptions == (error,)
         assert dispatch_finished.is_set()
+
+    asyncio.run(scenario())
+
+
+def test_stream_end_fails_pending_and_later_requests_before_dispatch_finishes() -> None:
+    """The dispatcher can drain without hanging on a response that cannot arrive."""
+
+    async def scenario() -> None:
+        sender = AsyncMock(spec=AsyncEventSender)
+        broker = RequestBroker(sender)
+        sent = asyncio.Event()
+        handled: list[EventBase] = []
+
+        async def send(_data: object) -> None:
+            sent.set()
+
+        sender.send_event.side_effect = send
+
+        async def events() -> AsyncGenerator[EventBase, None]:
+            yield KeyDownEventFactory.build()
+            await sent.wait()
+            yield KeyDownEventFactory.build()
+
+        async def request() -> DidReceiveGlobalSettings:
+            return await broker.request(
+                response_type=DidReceiveGlobalSettings,
+                context=None,
+                command={"event": "getGlobalSettings", "context": "registration"},
+                timeout=None,
+            )
+
+        async def dispatch(event: EventBase) -> None:
+            if not handled:
+                with pytest.raises(RuntimeError, match="event stream ended"):
+                    await request()
+            else:
+                with pytest.raises(RuntimeError, match="response stream is no longer available"):
+                    await request()
+            handled.append(event)
+
+        async with broker:
+            await asyncio.wait_for(EventStreamProcessor(broker, dispatch).run(events()), timeout=1)
+
+        assert len(handled) == 2
+        sender.send_event.assert_awaited_once()
+        assert not broker._pending
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("cancel_parent", [False, True])
+def test_router_cancellation_ends_response_availability(cancel_parent: bool) -> None:
+    """Fail independent requests before the enclosing broker scope exits."""
+
+    async def scenario() -> None:
+        sender = AsyncMock(spec=AsyncEventSender)
+        broker = RequestBroker(sender)
+        sent = asyncio.Event()
+        routing_started = asyncio.Event()
+        cancel_router = asyncio.Event()
+
+        async def send(_data: object) -> None:
+            sent.set()
+
+        sender.send_event.side_effect = send
+
+        async def events() -> AsyncGenerator[EventBase, None]:
+            yield KeyDownEventFactory.build()
+            routing_started.set()
+            await cancel_router.wait()
+            raise asyncio.CancelledError
+
+        async def request() -> DidReceiveGlobalSettings:
+            return await broker.request(
+                response_type=DidReceiveGlobalSettings,
+                context=None,
+                command={"event": "getGlobalSettings", "context": "registration"},
+                timeout=None,
+            )
+
+        async with broker:
+            processor = EventStreamProcessor(broker, AsyncMock())
+            processing = asyncio.create_task(processor.run(events()))
+            await asyncio.wait_for(routing_started.wait(), timeout=1)
+            pending = asyncio.create_task(request())
+            await asyncio.wait_for(sent.wait(), timeout=1)
+
+            if cancel_parent:
+                processing.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await asyncio.wait_for(processing, timeout=1)
+            else:
+                cancel_router.set()
+                with pytest.raises(ExceptionGroup) as caught:
+                    await asyncio.wait_for(processing, timeout=1)
+                assert isinstance(caught.value.exceptions[0], WorkerCancelledError)
+
+            with pytest.raises(RuntimeError, match="event router was cancelled"):
+                await asyncio.wait_for(pending, timeout=1)
+            with pytest.raises(RuntimeError, match="response stream is no longer available"):
+                await request()
+            assert not broker._pending
+            await broker.send_event({"event": "showOk"})
+            assert sender.send_event.await_count == 2
 
     asyncio.run(scenario())

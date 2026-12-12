@@ -2,10 +2,11 @@
 
 import asyncio
 from collections.abc import AsyncIterator, Callable
-from unittest.mock import Mock, call
+from unittest.mock import Mock, call, create_autospec
 
 import pytest
 import pytest_mock
+from websockets.exceptions import ConnectionClosedOK
 
 from streamdeck.event_handlers.actions import Action
 from streamdeck.manager import EventAdapter, PluginManager
@@ -14,6 +15,7 @@ from streamdeck.models.events import (  # , event_adapter
     DEFAULT_EVENT_NAMES,
     EventBase,
 )
+from streamdeck.websocket import WebSocketEventListener, WebSocketTransport
 
 
 def test_plugin_manager_register_action(plugin_manager: PluginManager) -> None:
@@ -48,7 +50,7 @@ def test_plugin_manager_register_event_listener(plugin_manager: PluginManager) -
     assert "fake_event_name" in plugin_manager._event_adapter._event_names
 
 
-@pytest.mark.usefixtures("patch_websocket_client", "patch_event_listener_manager")
+@pytest.mark.usefixtures("patch_websocket_transport", "patch_event_listener_manager")
 def test_plugin_manager_sends_registration_event(
     mock_command_sender: Mock,
     plugin_manager: PluginManager,
@@ -57,7 +59,7 @@ def test_plugin_manager_sends_registration_event(
 
     When the PluginManager.run() method is called, it should register the plugin with the StreamDeck software by sending an action registration event via the StreamDeckCommandSender instance.
 
-    NOTE: The WebSocketClient and EventListenerManager are mocked so as to be essentially ignored in this test.
+    NOTE: The WebSocketTransport and EventListenerManager are mocked so as to be essentially ignored in this test.
     """
     asyncio.run(plugin_manager.run())
 
@@ -67,7 +69,7 @@ def test_plugin_manager_sends_registration_event(
 
 
 def test_plugin_manager_preserves_cancellation_when_cleanup_fails(
-    patch_websocket_client: Mock,
+    patch_websocket_transport: Mock,
     patch_event_listener_manager: Mock,
     plugin_manager: PluginManager,
 ) -> None:
@@ -93,35 +95,28 @@ def test_plugin_manager_preserves_cancellation_when_cleanup_fails(
 
     asyncio.run(run_and_cancel())
 
-    patch_websocket_client.__aexit__.assert_awaited_once()
+    patch_websocket_transport.__aexit__.assert_awaited_once()
     patch_event_listener_manager.stop.assert_awaited_once()
 
 
 def test_plugin_manager_adds_websocket_event_listener(
     patch_event_listener_manager: Mock,
-    patch_websocket_client: Mock,
+    patch_websocket_transport: Mock,
     plugin_manager: PluginManager,  # This fixture must come after patch_event_listener_manager to ensure monkeypatching occurs.
 ) -> None:
-    """Test that the PluginManager adds the WebSocketClient as an event listener.
-
-    The PluginManager.run() method should add the WebSocketClient as an event listener to the EventListenerManager.
-
-    Args:
-        patch_event_listener_manager (Mock): Mocked instance of EventListenerManager.
-            Patched by the fixture, and used here to check if this instance's .add_listener() method was called with the appropriate arguments.
-        patch_websocket_client (Mock): Mocked instance of WebSocketClient.
-            Patched by the fixture, and used here to check if this instance was passed to the EventListenerManager.add_listener() method as an argument.
-        plugin_manager (PluginManager): PluginManager fixture
-    """
+    """Register a listener backed by the active WebSocket transport."""
     asyncio.run(plugin_manager.run())
 
-    patch_websocket_client.__aenter__.assert_awaited_once()
-    patch_websocket_client.__aexit__.assert_awaited_once()
-    patch_event_listener_manager.add_listener.assert_called_once_with(patch_websocket_client)
+    patch_websocket_transport.__aenter__.assert_awaited_once()
+    patch_websocket_transport.__aexit__.assert_awaited_once()
+    patch_event_listener_manager.add_listener.assert_called_once()
+    listener = patch_event_listener_manager.add_listener.call_args.args[0]
+    assert isinstance(listener, WebSocketEventListener)
+    assert listener._transport is patch_websocket_transport
 
 
 @pytest.mark.integration
-@pytest.mark.usefixtures("patch_websocket_client")
+@pytest.mark.usefixtures("patch_websocket_transport")
 def test_plugin_manager_process_event(
     mock_event_listener_manager_with_fake_events: tuple[Mock, list[EventBase]],
     mocker: pytest_mock.MockerFixture,
@@ -155,3 +150,120 @@ def test_plugin_manager_process_event(
     assert get_event_handlers_spy.call_args_list == [
         call(event_name=fake_event_message.event, event_action_uuid=fake_event_message.action),
     ]
+
+
+def test_plugin_manager_stops_listeners_before_closing_websocket(
+    patch_websocket_transport: Mock,
+    patch_event_listener_manager: Mock,
+    mock_command_sender: Mock,
+    plugin_manager: PluginManager,
+) -> None:
+    """Registration precedes listener startup, and listener cleanup precedes close."""
+    calls: list[str] = []
+
+    async def registration(**kwargs: object) -> None:
+        calls.append("register")
+
+    async def enter_listeners() -> Mock:
+        calls.append("start listeners")
+        return patch_event_listener_manager
+
+    async def stop_listeners() -> None:
+        calls.append("stop listeners")
+
+    async def close_client(*args: object) -> None:
+        calls.append("close client")
+
+    mock_command_sender.send_action_registration.side_effect = registration
+    patch_event_listener_manager.__aenter__.side_effect = enter_listeners
+    patch_event_listener_manager.stop.side_effect = stop_listeners
+    patch_websocket_transport.__aexit__.side_effect = close_client
+
+    asyncio.run(plugin_manager.run())
+
+    assert calls == ["register", "start listeners", "stop listeners", "close client"]
+    patch_event_listener_manager.stop.assert_awaited_once()
+
+
+def test_plugin_manager_does_not_start_or_stop_listeners_if_registration_fails(
+    patch_websocket_transport: Mock,
+    patch_event_listener_manager: Mock,
+    mock_command_sender: Mock,
+    plugin_manager: PluginManager,
+) -> None:
+    """Close the transport without starting listeners when registration fails."""
+    mock_command_sender.send_action_registration.side_effect = RuntimeError("registration failed")
+
+    with pytest.raises(RuntimeError, match="registration failed"):
+        asyncio.run(plugin_manager.run())
+
+    patch_event_listener_manager.add_listener.assert_not_called()
+    patch_event_listener_manager.__aenter__.assert_not_awaited()
+    patch_event_listener_manager.__aexit__.assert_not_awaited()
+    patch_event_listener_manager.stop.assert_not_awaited()
+    patch_websocket_transport.__aexit__.assert_awaited_once()
+
+
+def test_plugin_manager_can_retry_after_registration_send_fails(
+    mocker: pytest_mock.MockerFixture,
+    plugin_manager: PluginManager,
+) -> None:
+    """Retry startup without retaining a reader for the failed transport."""
+
+    first_transport = create_autospec(WebSocketTransport, spec_set=True)
+    second_transport = create_autospec(WebSocketTransport, spec_set=True)
+    for transport in (first_transport, second_transport):
+        transport.__aenter__.return_value = transport
+        transport.__aexit__.return_value = False
+
+    first_transport.send_event.side_effect = RuntimeError("registration failed")
+    first_transport.receive.side_effect = ValueError("stale transport")
+    second_transport.receive.side_effect = ConnectionClosedOK(None, None)
+    transport_factory = mocker.patch(
+        "streamdeck.manager.WebSocketTransport",
+        side_effect=[first_transport, second_transport],
+    )
+    listener_manager = plugin_manager._event_listener_manager
+    initial_models = list(plugin_manager._event_adapter._models)
+
+    async def scenario() -> None:
+        with pytest.raises(RuntimeError, match="registration failed"):
+            await asyncio.wait_for(plugin_manager.run(), timeout=1)
+
+        first_transport.__aexit__.assert_awaited_once()
+        first_transport.receive.assert_not_awaited()
+        assert not listener_manager._listeners
+        assert plugin_manager._event_adapter._models == initial_models
+
+        await asyncio.wait_for(plugin_manager.run(), timeout=1)
+
+        assert transport_factory.call_count == 2
+        first_transport.receive.assert_not_awaited()
+        second_transport.send_event.assert_awaited_once()
+        second_transport.receive.assert_awaited_once()
+        second_transport.__aexit__.assert_awaited_once()
+        (registration,) = listener_manager._listeners
+        assert isinstance(registration.listener, WebSocketEventListener)
+        assert registration.listener._transport is second_transport
+        assert registration.task is not None
+        assert registration.task.done()
+
+    asyncio.run(scenario())
+
+
+def test_plugin_manager_does_not_start_listeners_if_connection_fails(
+    patch_websocket_transport: Mock,
+    patch_event_listener_manager: Mock,
+    mock_command_sender: Mock,
+    plugin_manager: PluginManager,
+) -> None:
+    """A failed connection does not enter the listener lifecycle."""
+    patch_websocket_transport.__aenter__.side_effect = ConnectionRefusedError("connection failed")
+
+    with pytest.raises(ConnectionRefusedError, match="connection failed"):
+        asyncio.run(plugin_manager.run())
+
+    mock_command_sender.send_action_registration.assert_not_awaited()
+    patch_event_listener_manager.__aenter__.assert_not_awaited()
+    patch_event_listener_manager.stop.assert_not_awaited()
+    patch_websocket_transport.__aexit__.assert_not_awaited()

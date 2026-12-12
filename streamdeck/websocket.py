@@ -1,19 +1,20 @@
 """Connect to Stream Deck's WebSocket server and send or receive events.
 
-`WebSocketClient` implements :class:`~streamdeck.event_listener.EventListener`:
+`WebSocketTransport` owns the connection and provides the raw async send and
+receive operations. `WebSocketEventListener` is the connection's sole reader;
 its async `listen()` iterator yields inbound messages to the
-`EventListenerManager`, which merges them with messages from custom
-listeners. The client is the sole reader of the Stream Deck connection.
+`EventListenerManager`, which merges them with messages from custom listeners.
 
-Outbound commands use the same active connection through `send_event()`.
-The `StreamDeckCommandSender` builds command payloads and delegates sending
-to this client; connection setup and cleanup remain owned by the runtime via
-the client's async context manager.
+Outbound commands use the same active connection through the transport's
+`send_event()`. The `StreamDeckCommandSender` builds command payloads and
+delegates sending to the transport. Connection setup and cleanup remain owned
+by the runtime via the transport's async context manager.
 """
 
 from __future__ import annotations
 
 import json
+import sys
 from logging import getLogger
 from typing import TYPE_CHECKING
 
@@ -27,6 +28,10 @@ from websockets.exceptions import (
 
 from streamdeck.event_listener import EventListener, StopStreaming
 from streamdeck.models.events import DEFAULT_EVENT_MODELS
+
+
+if sys.version_info < (3, 11):
+    from exceptiongroup import ExceptionGroup
 
 
 if TYPE_CHECKING:
@@ -44,42 +49,114 @@ if TYPE_CHECKING:
 logger = getLogger("streamdeck.websocket")
 
 
-class WebSocketClient(EventListener):
-    """The sole reader and async sender for the active Stream Deck connection."""
-
-    event_models: ClassVar[list[type[EventBase]]] = DEFAULT_EVENT_MODELS
+class WebSocketTransport:
+    """Own the connection and provide raw asynchronous send and receive calls."""
 
     def __init__(self, port: int) -> None:
-        """Initialize the client for the Stream Deck WebSocket server.
+        """Initialize the transport for the local Stream Deck WebSocket server.
 
         The connection is established later by :meth:`start`, so constructing
-        a client does not perform network I/O.
+        a transport does not perform network I/O.
 
         Args:
             port: The local port number provided by Stream Deck for the
                 WebSocket connection.
         """
         self._port = port
-        self._client: ClientConnection | None = None
+        self._connection: ClientConnection | None = None
 
     async def send_event(self, data: dict[str, JsonValue]) -> None:
         """Serialize and send a command through the active connection."""
-        if self._client is None:
+        if self._connection is None:
             raise ValueError("WebSocket connection not established yet.")
 
-        await self._client.send(json.dumps(data))
+        await self._connection.send(json.dumps(data))
+
+    async def receive(self) -> str | bytes:
+        """Receive one frame from the connection.
+
+        The WebSocket event listener is the sole caller of this method.
+        """
+        if self._connection is None:
+            raise ValueError("WebSocket connection not established yet.")
+
+        return await self._connection.recv()
+
+    async def start(self) -> None:
+        """Establish the Stream Deck connection."""
+        try:
+            self._connection = await connect(uri=f"ws://localhost:{self._port}")
+        except ConnectionRefusedError:
+            logger.exception(
+                "Failed to connect to the WebSocket server. Make sure Stream Deck is running."
+            )
+            raise
+
+    async def stop(self) -> None:
+        """Close the connection if it was established."""
+        if self._connection is not None:
+            await self._connection.close()
+            self._connection = None
+
+    async def __aenter__(self) -> Self:
+        """Open the connection and return this transport for an `async with` block.
+
+        Returns:
+            Self: The WebSocketTransport instance after connecting to the
+                Stream Deck WebSocket server.
+        """
+        await self.start()
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
+        """Close the connection, preserving failures from the managed scope.
+
+        Raises:
+            ExceptionGroup: If the managed scope and connection cleanup both fail.
+        """
+        try:
+            await self.stop()
+        except Exception as cleanup_error:
+            if exc_val is None:
+                raise
+            if isinstance(exc_val, Exception):
+                raise ExceptionGroup(
+                    "WebSocket execution and cleanup both failed",
+                    [exc_val, cleanup_error],
+                ) from None
+            logger.exception(
+                "WebSocket cleanup failed while preserving %s",
+                type(exc_val).__name__,
+            )
+
+
+class WebSocketEventListener(EventListener):
+    """Yield Stream Deck messages received by a WebSocket transport."""
+
+    event_models: ClassVar[list[type[EventBase]]] = DEFAULT_EVENT_MODELS
+
+    def __init__(self, transport: WebSocketTransport) -> None:
+        """Initialize the listener with the transport it reads from.
+
+        Args:
+            transport: Active Stream Deck WebSocket transport used to receive
+                inbound frames.
+        """
+        self._transport = transport
 
     async def listen(self) -> AsyncIterator[str | bytes]:
-        """Yield inbound frames; this is the connection's only receive loop."""
-        if self._client is None:
-            raise ValueError("WebSocket connection not established yet.")
-
+        """Yield frames from the transport's single receive loop."""
         try:
             while True:
-                yield await self._client.recv()
+                yield await self._transport.receive()
         except WebSocketException as exc:
             if isinstance(exc, ConnectionClosedOK):
-                logger.debug("Connection was closed normally, stopping the client.")
+                logger.debug("Connection was closed normally, stopping the listener.")
             elif isinstance(exc, ConnectionClosedError):
                 logger.exception("Connection was terminated with an error.")
             elif isinstance(exc, ConnectionClosed):
@@ -94,45 +171,5 @@ class WebSocketClient(EventListener):
             )
             raise StopStreaming from None
 
-    async def start(self) -> None:
-        """Establish the Stream Deck connection."""
-        try:
-            self._client = await connect(uri=f"ws://localhost:{self._port}")
-        except ConnectionRefusedError:
-            logger.exception(
-                "Failed to connect to the WebSocket server. Make sure Stream Deck is running."
-            )
-            raise
-
     async def stop(self) -> None:
-        """Close the connection if it was established."""
-        if self._client is not None:
-            await self._client.close()
-            self._client = None
-
-    async def __aenter__(self) -> Self:
-        """Open the connection and return this client for an `async with` block.
-
-        Returns:
-            Self: The WebSocketClient instance after connecting to the WebSocket server.
-        """
-        await self.start()
-        return self
-
-    async def __aexit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc_val: BaseException | None,
-        exc_tb: TracebackType | None,
-    ) -> bool:
-        """Close the connection, preserving any exception from the block."""
-        try:
-            await self.stop()
-        except BaseException:
-            if exc_val is None:
-                raise
-            logger.exception(
-                "Failed to close WebSocket while handling %s",
-                exc_type.__name__ if exc_type is not None else "an exception",
-            )
-        return False
+        """The runtime owns the transport; listener tasks are stopped by cancellation."""

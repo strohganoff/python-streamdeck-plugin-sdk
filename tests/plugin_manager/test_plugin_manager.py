@@ -3,10 +3,11 @@
 import asyncio
 import sys
 from collections.abc import AsyncIterator, Callable
-from unittest.mock import Mock, call
+from unittest.mock import Mock, call, create_autospec
 
 import pytest
 import pytest_mock
+from websockets.exceptions import ConnectionClosedOK
 
 from streamdeck.event_handlers.actions import Action
 from streamdeck.manager import EventAdapter, PluginManager
@@ -15,7 +16,7 @@ from streamdeck.models.events import (  # , event_adapter
     DEFAULT_EVENT_NAMES,
     EventBase,
 )
-from streamdeck.websocket import WebSocketEventListener
+from streamdeck.websocket import WebSocketEventListener, WebSocketTransport
 
 
 if sys.version_info < (3, 11):
@@ -201,10 +202,58 @@ def test_plugin_manager_does_not_start_or_stop_listeners_if_registration_fails(
     with pytest.raises(RuntimeError, match="registration failed"):
         asyncio.run(plugin_manager.run())
 
+    patch_event_listener_manager.add_listener.assert_not_called()
     patch_event_listener_manager.__aenter__.assert_not_awaited()
     patch_event_listener_manager.__aexit__.assert_not_awaited()
     patch_event_listener_manager.stop.assert_not_awaited()
     patch_websocket_transport.__aexit__.assert_awaited_once()
+
+
+def test_plugin_manager_can_retry_after_registration_send_fails(
+    mocker: pytest_mock.MockerFixture,
+    plugin_manager: PluginManager,
+) -> None:
+    """Retry startup without retaining a reader for the failed transport."""
+
+    first_transport = create_autospec(WebSocketTransport, spec_set=True)
+    second_transport = create_autospec(WebSocketTransport, spec_set=True)
+    for transport in (first_transport, second_transport):
+        transport.__aenter__.return_value = transport
+        transport.__aexit__.return_value = False
+
+    first_transport.send_event.side_effect = RuntimeError("registration failed")
+    first_transport.receive.side_effect = ValueError("stale transport")
+    second_transport.receive.side_effect = ConnectionClosedOK(None, None)
+    transport_factory = mocker.patch(
+        "streamdeck.manager.WebSocketTransport",
+        side_effect=[first_transport, second_transport],
+    )
+    listener_manager = plugin_manager._event_listener_manager
+    initial_models = list(plugin_manager._event_adapter._models)
+
+    async def scenario() -> None:
+        with pytest.raises(RuntimeError, match="registration failed"):
+            await asyncio.wait_for(plugin_manager.run(), timeout=1)
+
+        first_transport.__aexit__.assert_awaited_once()
+        first_transport.receive.assert_not_awaited()
+        assert not listener_manager._listeners
+        assert plugin_manager._event_adapter._models == initial_models
+
+        await asyncio.wait_for(plugin_manager.run(), timeout=1)
+
+        assert transport_factory.call_count == 2
+        first_transport.receive.assert_not_awaited()
+        second_transport.send_event.assert_awaited_once()
+        second_transport.receive.assert_awaited_once()
+        second_transport.__aexit__.assert_awaited_once()
+        (registration,) = listener_manager._listeners
+        assert isinstance(registration.listener, WebSocketEventListener)
+        assert registration.listener._transport is second_transport
+        assert registration.task is not None
+        assert registration.task.done()
+
+    asyncio.run(scenario())
 
 
 def test_plugin_manager_does_not_start_listeners_if_connection_fails(

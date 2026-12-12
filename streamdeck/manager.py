@@ -208,8 +208,8 @@ class PluginManager:
         self._validate_registered_handler_signatures()
 
         async with transport, request_broker:
-            self.register_event_listener(WebSocketEventListener(transport))
             await command_sender.send_action_registration(register_event=self._register_event)
+            self.register_event_listener(WebSocketEventListener(transport))
 
             async with self._event_listener_manager:
                 await EventStreamProcessor(

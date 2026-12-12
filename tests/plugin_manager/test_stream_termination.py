@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from streamdeck.event_listener import FatalStreamError
+from streamdeck.event_listener import FatalStreamError, _LifecycleState
 from streamdeck.manager import PluginManager
 
 
@@ -24,7 +24,7 @@ def test_fatal_websocket_failure_unwinds_runtime(
 
     async def close_transport(*args: object) -> None:
         manager = plugin_manager._event_listener_manager
-        assert manager._cleanup_complete
+        assert manager._state is _LifecycleState.STOPPED
         for registration in manager._listeners:
             assert registration.task is not None
             assert registration.task.done()

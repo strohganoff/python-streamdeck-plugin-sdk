@@ -19,7 +19,7 @@ from __future__ import annotations
 import asyncio
 import sys
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum, auto
 from logging import getLogger
 from typing import TYPE_CHECKING
@@ -72,6 +72,17 @@ class _ListenerRegistration:
 
     listener: EventListener
     task: asyncio.Task[None] | None = None
+    _listener_stopped: bool = field(default=False, init=False)
+    _listener_stop_lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
+
+    async def stop_listener(self) -> None:
+        """Serialize stop attempts and do not repeat successful cleanup."""
+        async with self._listener_stop_lock:
+            if self._listener_stopped:
+                return
+
+            await self.listener.stop()
+            self._listener_stopped = True
 
     async def cleanup(self) -> list[BaseException]:
         """Stop this listener and await its task, collecting either failure."""
@@ -83,7 +94,7 @@ class _ListenerRegistration:
             task.cancel()
 
         stop_result, task_result = await asyncio.gather(
-            self.listener.stop(), task, return_exceptions=True
+            self.stop_listener(), task, return_exceptions=True
         )
         errors: list[BaseException] = []
         if isinstance(stop_result, BaseException):
@@ -123,6 +134,7 @@ class EventListenerManager:
             asyncio.Queue()
         )
         self._state = _LifecycleState.NEW
+        self._terminal_enqueued = False
         self._stop_lock = asyncio.Lock()
 
     def add_listener(self, listener: EventListener) -> None:
@@ -215,13 +227,20 @@ class EventListenerManager:
                 type(exc_val).__name__,
             )
 
+    def _enqueue_terminal(self, signal: _END_OF_STREAM | FatalStreamError) -> None:
+        """Commit the first terminal signal, preserving earlier queued messages."""
+        if not self._terminal_enqueued:
+            self._terminal_enqueued = True
+            self._event_queue.put_nowait(signal)
+
     async def _pump(self, registration: _ListenerRegistration) -> None:
         """Forward one listener's messages and relay stream-wide stop requests.
 
         A normal return simply ends this listener's task; it does not end the
         merged stream. `StopStreaming` places the manager's end-of-stream
         sentinel in the shared queue. `FatalStreamError` is forwarded to the
-        stream consumer. Other ordinary exceptions are logged and isolated
+        stream consumer. Messages and further terminal signals after the first
+        terminal signal are not queued. Other ordinary exceptions are logged and isolated
         to this listener. Cancellation is allowed to propagate so
         the manager can await task completion during cleanup.
 
@@ -231,12 +250,15 @@ class EventListenerManager:
         listener = registration.listener
         try:
             async for message in listener.listen():
-                await self._event_queue.put(message)
+                # Producers retain their managed lifetime, but no messages can
+                # be delivered after the first terminal signal.
+                if not self._terminal_enqueued:
+                    self._event_queue.put_nowait(message)
         except StopStreaming:
             logger.debug("Event listener requested to stop streaming.")
-            await self._event_queue.put(_END_OF_STREAM)
+            self._enqueue_terminal(_END_OF_STREAM)
         except FatalStreamError as exc:
-            await self._event_queue.put(exc)
+            self._enqueue_terminal(exc)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -244,13 +266,14 @@ class EventListenerManager:
                 "Unexpected error in listener %s. Stopping just this listener.", listener
             )
             try:
-                await listener.stop()
+                await registration.stop_listener()
             except Exception:
                 logger.exception("Failed to stop listener %s after its failure.", listener)
 
     async def stop(self) -> None:
         """Stop started listeners and wait for their tasks to finish.
 
+        Wake a waiting stream consumer after previously queued messages.
         Every started listener's stop hook is attempted, even if another fails.
         Registered listeners without a task have not entered the managed lifecycle.
         Concurrent shutdown calls are serialized. Once cleanup has returned
@@ -263,6 +286,10 @@ class EventListenerManager:
         """
         if self._state is _LifecycleState.STOPPED:
             return
+
+        # Wake an existing consumer without changing FIFO delivery.
+        if self._state is _LifecycleState.RUNNING:
+            self._enqueue_terminal(_END_OF_STREAM)
 
         # Reject new work immediately, even while waiting for the cleanup lock.
         self._state = _LifecycleState.STOPPING

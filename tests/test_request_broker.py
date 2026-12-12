@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from typing import TYPE_CHECKING, Literal
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import UUID
 
 import pytest
@@ -193,5 +193,56 @@ def test_response_stream_end_rejects_new_waits_but_allows_sends() -> None:
         command: dict[str, JsonValue] = {"event": "getGlobalSettings", "context": "registration"}
         await broker.send_event(command)
         sender.send_event.assert_awaited_once_with(command)
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("cancel_send", [False, True])
+def test_failed_response_future_is_observed_if_send_does_not_finish(
+    cancel_send: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Retrieve abandoned response errors without replacing the send error."""
+
+    async def scenario() -> None:
+        sender = AsyncMock(spec=AsyncEventSender)
+        broker = RequestBroker(sender)
+        sent = asyncio.Event()
+        finish_send = asyncio.Event()
+        send_error = RuntimeError("send failed")
+        stream_error = RuntimeError("stream ended")
+
+        async def send(_data: dict[str, JsonValue]) -> None:
+            sent.set()
+            await finish_send.wait()
+            raise send_error
+
+        sender.send_event.side_effect = send
+        task = asyncio.create_task(
+            broker.request(
+                response_type=DidReceiveGlobalSettings,
+                context=None,
+                command={"event": "getGlobalSettings", "context": "registration"},
+                timeout=None,
+            )
+        )
+        await asyncio.wait_for(sent.wait(), timeout=1)
+        (pending,) = broker._pending.values()
+        future = pending.future
+        retrieve_exception = Mock(wraps=future.exception)
+        monkeypatch.setattr(future, "exception", retrieve_exception)
+
+        broker.end_response_stream(stream_error)
+        if cancel_send:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, timeout=1)
+        else:
+            finish_send.set()
+            with pytest.raises(RuntimeError, match="send failed") as caught:
+                await asyncio.wait_for(task, timeout=1)
+            assert caught.value is send_error
+
+        retrieve_exception.assert_called_once_with()
+        assert not broker._pending
 
     asyncio.run(scenario())

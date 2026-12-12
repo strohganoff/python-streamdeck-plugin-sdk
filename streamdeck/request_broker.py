@@ -137,6 +137,11 @@ class RequestBroker:
             self._pending.pop(request_id, None)
             if not future.done():
                 future.cancel()
+            elif not future.cancelled():
+                # Sending may fail or be cancelled after response routing
+                # has already failed this future. Retrieve its exception
+                # without replacing the error from the send operation.
+                future.exception()
 
     def resolve(self, event: EventBase) -> bool:
         """Resolve the matching request, if this event carries its request ID."""

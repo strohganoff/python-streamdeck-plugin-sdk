@@ -62,6 +62,9 @@ class EventStreamProcessor:
                     self._request_broker.resolve(event)
                     await dispatch_queue.put(event)
         except asyncio.CancelledError:
+            self._request_broker.end_response_stream(
+                RuntimeError("The event router was cancelled.")
+            )
             raise
         except Exception as exc:
             self._request_broker.end_response_stream(exc)
@@ -91,28 +94,35 @@ class EventStreamProcessor:
             ExceptionGroup: If event routing or dispatch fails or a worker is independently cancelled.
         """
         dispatch_queue: asyncio.Queue[object] = asyncio.Queue()
-        async with TaskGroup() as tasks:
-            router = tasks.create_task(
-                self._route_events(events, dispatch_queue),
-                name="plugin-event-router",
-            )
-            dispatcher = tasks.create_task(
-                self._dispatch_events(dispatch_queue),
-                name="plugin-event-dispatcher",
-            )
-
-            pending = {router, dispatcher}
-            while pending:
-                done, pending = await asyncio.wait(
-                    pending,
-                    return_when=asyncio.FIRST_COMPLETED,
+        try:
+            async with TaskGroup() as tasks:
+                router = tasks.create_task(
+                    self._route_events(events, dispatch_queue),
+                    name="plugin-event-router",
+                )
+                dispatcher = tasks.create_task(
+                    self._dispatch_events(dispatch_queue),
+                    name="plugin-event-dispatcher",
                 )
 
-                # Let TaskGroup propagate ordinary failures without adding a
-                # cancellation error for a sibling that it has cancelled.
-                if any(task.exception() is not None for task in done if not task.cancelled()):
-                    break
+                pending = {router, dispatcher}
+                while pending:
+                    done, pending = await asyncio.wait(
+                        pending,
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
 
-                for task in done:
-                    if task.cancelled():
-                        raise WorkerCancelledError(f"{task.get_name()} was cancelled unexpectedly.")
+                    # Let TaskGroup propagate ordinary failures without adding a
+                    # cancellation error for a sibling that it has cancelled.
+                    if any(task.exception() is not None for task in done if not task.cancelled()):
+                        break
+
+                    for task in done:
+                        if task.cancelled():
+                            raise WorkerCancelledError(f"{task.get_name()} was cancelled unexpectedly.")
+        finally:
+            # A worker can be cancelled before its coroutine starts.
+            # Preserve any termination reason already recorded by the router.
+            self._request_broker.end_response_stream(
+                RuntimeError("Event stream processing stopped.")
+            )

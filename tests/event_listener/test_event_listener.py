@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import sys
-from contextlib import suppress
 from typing import TYPE_CHECKING, ClassVar, cast
 from unittest.mock import AsyncMock
 
@@ -247,8 +246,8 @@ def test_cleanup_does_not_group_base_exceptions() -> None:
     asyncio.run(scenario())
 
 
-def test_normal_completion_does_not_end_stream_and_stop_cancels_waiter() -> None:
-    """Verify listener exhaustion leaves the stream open until the waiter is cancelled."""
+def test_normal_completion_does_not_end_stream_and_stop_wakes_waiter() -> None:
+    """Verify exhaustion leaves the stream open until explicit shutdown."""
 
     async def scenario() -> None:
         manager = EventListenerManager()
@@ -264,9 +263,8 @@ def test_normal_completion_does_not_end_stream_and_stop_cancels_waiter() -> None
         else:
             raise AssertionError("A normally completed listener must not end the stream.")
         await manager.stop()
-        pending.cancel()
-        with suppress(asyncio.CancelledError, StopAsyncIteration):
-            await pending
+        with pytest.raises(StopAsyncIteration):
+            await asyncio.wait_for(pending, timeout=1)
         await stream.aclose()
         assert listener.stopped
 
@@ -617,5 +615,127 @@ def test_fatal_listener_failure_groups_with_cleanup_failure() -> None:
         assert primary is error
         assert isinstance(cleanup, ExceptionGroup)
         assert cleanup.exceptions == (cleanup_error,)
+
+    asyncio.run(scenario())
+
+
+def test_failed_listener_is_not_stopped_again_at_shutdown() -> None:
+    """Successful failure cleanup is not repeated at manager shutdown."""
+
+    class FailingListener(ListListener):
+        async def listen(self) -> AsyncIterator[str]:
+            raise ValueError("broken")
+            yield "unreachable"
+
+    async def scenario() -> None:
+        manager = EventListenerManager()
+        listener = FailingListener([])
+        listener.stop = AsyncMock()
+        manager.add_listener(listener)
+        async with manager:
+            task = manager._listeners[0].task
+            assert task is not None
+            await asyncio.wait_for(task, timeout=1)
+            listener.stop.assert_awaited_once()
+        listener.stop.assert_awaited_once()
+
+    asyncio.run(scenario())
+
+
+def test_failure_cleanup_and_manager_shutdown_do_not_overlap() -> None:
+    """Shutdown retries interrupted failure cleanup without overlapping hooks."""
+
+    class FailingListener(ListListener):
+        async def listen(self) -> AsyncIterator[str]:
+            raise ValueError("broken")
+            yield "unreachable"
+
+    async def scenario() -> None:
+        manager = EventListenerManager()
+        listener = FailingListener([])
+        first_started = asyncio.Event()
+        first_cancelled = asyncio.Event()
+        finish_first = asyncio.Event()
+        active = False
+
+        async def stop() -> None:
+            nonlocal active
+            assert not active
+            active = True
+            try:
+                if not first_started.is_set():
+                    first_started.set()
+                    try:
+                        await asyncio.Event().wait()
+                    finally:
+                        first_cancelled.set()
+                        await finish_first.wait()
+            finally:
+                active = False
+
+        listener.stop = AsyncMock(side_effect=stop)
+        manager.add_listener(listener)
+        await manager.start()
+        await asyncio.wait_for(first_started.wait(), timeout=1)
+        shutdown = asyncio.create_task(manager.stop())
+        await asyncio.wait_for(first_cancelled.wait(), timeout=1)
+        finish_first.set()
+        await asyncio.wait_for(shutdown, timeout=1)
+        assert listener.stop.await_count == 2
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("first_is_fatal", [False, True])
+def test_terminal_signal_prevents_later_queue_items(first_is_fatal: bool) -> None:
+    """The first terminal signal preserves earlier messages and rejects later items."""
+
+    first_error = FatalStreamError("first fatal failure")
+
+    async def scenario() -> None:
+        manager = EventListenerManager()
+        release_late = asyncio.Event()
+
+        class FirstListener(ListListener):
+            async def listen(self) -> AsyncIterator[str]:
+                yield "before"
+                if first_is_fatal:
+                    raise first_error
+                raise StopStreaming
+
+        class LateListener(ListListener):
+            async def listen(self) -> AsyncIterator[str]:
+                await release_late.wait()
+                yield "after"
+                if first_is_fatal:
+                    raise StopStreaming
+                raise FatalStreamError("later fatal failure")
+
+        manager.add_listener(FirstListener([]))
+        manager.add_listener(LateListener([]))
+
+        async with manager:
+            first_task = manager._listeners[0].task
+            late_task = manager._listeners[1].task
+            assert first_task is not None
+            assert late_task is not None
+            await asyncio.wait_for(first_task, timeout=1)
+            stream = manager.event_stream()
+            assert await asyncio.wait_for(anext(stream), timeout=1) == "before"
+            if first_is_fatal:
+                with pytest.raises(FatalStreamError) as caught:
+                    await asyncio.wait_for(anext(stream), timeout=1)
+                assert caught.value is first_error
+            else:
+                with pytest.raises(StopAsyncIteration):
+                    await asyncio.wait_for(anext(stream), timeout=1)
+
+            # Simulate the period when dispatch is draining after routing ends.
+            release_late.set()
+            await asyncio.wait_for(late_task, timeout=1)
+            assert manager._event_queue.empty()
+
+        # Explicit shutdown must not enqueue a second terminal signal.
+        assert manager._event_queue.empty()
 
     asyncio.run(scenario())

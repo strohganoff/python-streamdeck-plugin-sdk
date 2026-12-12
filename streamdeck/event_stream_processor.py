@@ -119,7 +119,9 @@ class EventStreamProcessor:
 
                     for task in done:
                         if task.cancelled():
-                            raise WorkerCancelledError(f"{task.get_name()} was cancelled unexpectedly.")
+                            raise WorkerCancelledError(
+                                f"{task.get_name()} was cancelled unexpectedly."
+                            )
         finally:
             # A worker can be cancelled before its coroutine starts.
             # Preserve any termination reason already recorded by the router.

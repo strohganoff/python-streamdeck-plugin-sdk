@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import sys
-from contextlib import suppress
 from typing import TYPE_CHECKING, ClassVar, cast
 from unittest.mock import AsyncMock
 
@@ -242,8 +241,8 @@ def test_cleanup_does_not_group_base_exceptions() -> None:
     asyncio.run(scenario())
 
 
-def test_normal_completion_does_not_end_stream_and_stop_cancels_waiter() -> None:
-    """Verify listener exhaustion leaves the stream open until the waiter is cancelled."""
+def test_normal_completion_does_not_end_stream_and_stop_wakes_waiter() -> None:
+    """Verify exhaustion leaves the stream open until explicit shutdown."""
 
     async def scenario() -> None:
         manager = EventListenerManager()
@@ -259,9 +258,8 @@ def test_normal_completion_does_not_end_stream_and_stop_cancels_waiter() -> None
         else:
             raise AssertionError("A normally completed listener must not end the stream.")
         await manager.stop()
-        pending.cancel()
-        with suppress(asyncio.CancelledError, StopAsyncIteration):
-            await pending
+        with pytest.raises(StopAsyncIteration):
+            await asyncio.wait_for(pending, timeout=1)
         await stream.aclose()
         assert listener.stopped
 
@@ -551,5 +549,72 @@ def test_manager_is_single_use() -> None:
                 await manager.start()
         with pytest.raises(RuntimeError, match="cannot be started again"):
             await manager.start()
+
+    asyncio.run(scenario())
+
+
+def test_failed_listener_is_not_stopped_again_at_shutdown() -> None:
+    """Successful failure cleanup is not repeated at manager shutdown."""
+
+    class FailingListener(ListListener):
+        async def listen(self) -> AsyncIterator[str]:
+            raise ValueError("broken")
+            yield "unreachable"
+
+    async def scenario() -> None:
+        manager = EventListenerManager()
+        listener = FailingListener([])
+        listener.stop = AsyncMock()
+        manager.add_listener(listener)
+        async with manager:
+            task = manager._listeners[0].task
+            assert task is not None
+            await asyncio.wait_for(task, timeout=1)
+            listener.stop.assert_awaited_once()
+        listener.stop.assert_awaited_once()
+
+    asyncio.run(scenario())
+
+
+def test_failure_cleanup_and_manager_shutdown_do_not_overlap() -> None:
+    """Shutdown retries interrupted failure cleanup without overlapping hooks."""
+
+    class FailingListener(ListListener):
+        async def listen(self) -> AsyncIterator[str]:
+            raise ValueError("broken")
+            yield "unreachable"
+
+    async def scenario() -> None:
+        manager = EventListenerManager()
+        listener = FailingListener([])
+        first_started = asyncio.Event()
+        first_cancelled = asyncio.Event()
+        finish_first = asyncio.Event()
+        active = False
+
+        async def stop() -> None:
+            nonlocal active
+            assert not active
+            active = True
+            try:
+                if not first_started.is_set():
+                    first_started.set()
+                    try:
+                        await asyncio.Event().wait()
+                    finally:
+                        first_cancelled.set()
+                        await finish_first.wait()
+            finally:
+                active = False
+
+        listener.stop = AsyncMock(side_effect=stop)
+        manager.add_listener(listener)
+        await manager.start()
+        await asyncio.wait_for(first_started.wait(), timeout=1)
+        shutdown = asyncio.create_task(manager.stop())
+        await asyncio.wait_for(first_cancelled.wait(), timeout=1)
+        finish_first.set()
+        await asyncio.wait_for(shutdown, timeout=1)
+        assert listener.stop.await_count == 2
 
     asyncio.run(scenario())

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+from contextlib import aclosing
 from logging import getLogger
 from typing import TYPE_CHECKING
 
@@ -148,21 +149,22 @@ class PluginManager:
         Yields:
             EventBase: The event data received from the event listeners.
         """
-        async for message in self._event_listener_manager.event_stream():
-            try:
-                data: EventBase = self._event_adapter.validate_json(message)
-            except ValidationError:
-                logger.exception("Error modeling event data.")
-                continue
+        async with aclosing(self._event_listener_manager.event_stream()) as messages:
+            async for message in messages:
+                try:
+                    data: EventBase = self._event_adapter.validate_json(message)
+                except ValidationError:
+                    logger.exception("Error modeling event data.")
+                    continue
 
-            logger.debug("Event received: %s", data.event)
+                logger.debug("Event received: %s", data.event)
 
-            # TODO: is this necessary? Or would this be covered by the event adapter validation?
-            if not self._event_adapter.event_name_exists(data.event):
-                logger.error("Invalid event received: %s", data.event)
-                continue
+                # TODO: is this necessary? Or would this be covered by the event adapter validation?
+                if not self._event_adapter.event_name_exists(data.event):
+                    logger.error("Invalid event received: %s", data.event)
+                    continue
 
-            yield data
+                yield data
 
     async def _dispatch_event(self, event: EventBase) -> None:
         """Dispatch an event to the appropriate action handlers.

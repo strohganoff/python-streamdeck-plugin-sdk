@@ -2,7 +2,7 @@
 
 import asyncio
 import sys
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, Callable
 from unittest.mock import Mock, call, create_autospec
 
 import pytest
@@ -83,7 +83,7 @@ def test_plugin_manager_preserves_cancellation_when_cleanup_fails(
     async def run_and_cancel() -> None:
         stream_started = asyncio.Event()
 
-        async def blocked_stream() -> AsyncIterator[str]:
+        async def blocked_stream() -> AsyncGenerator[str, None]:
             stream_started.set()
             await asyncio.Event().wait()
             yield "{}"

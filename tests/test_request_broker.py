@@ -58,6 +58,72 @@ def test_timeout_raises_builtin_error_with_request_details() -> None:
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("timeout", [None, 5.0])
+def test_response_stream_timeout_error_is_preserved(timeout: float | None) -> None:
+    """Distinguish a response-stream failure from the request's own deadline."""
+
+    async def scenario() -> None:
+        sender = AsyncMock(spec=AsyncEventSender)
+        broker = RequestBroker(sender)
+        sent = asyncio.Event()
+        error = asyncio.TimeoutError("event routing timed out")
+
+        async def send(_data: dict[str, JsonValue]) -> None:
+            sent.set()
+
+        sender.send_event.side_effect = send
+        task = asyncio.create_task(
+            broker.request(
+                response_type=DidReceiveGlobalSettings,
+                context=None,
+                command={"event": "getGlobalSettings", "context": "registration"},
+                timeout=timeout,
+            )
+        )
+        await asyncio.wait_for(sent.wait(), timeout=1)
+        broker.end_response_stream(error)
+
+        with pytest.raises(type(error)) as caught:
+            await asyncio.wait_for(task, timeout=1)
+        assert caught.value is error
+        assert not broker._pending
+
+    asyncio.run(scenario())
+
+
+def test_cancelling_timed_request_cancels_pending_future() -> None:
+    """Remove the waiter and cancel its future when a timed request is cancelled."""
+
+    async def scenario() -> None:
+        sender = AsyncMock(spec=AsyncEventSender)
+        broker = RequestBroker(sender)
+        sent = asyncio.Event()
+
+        async def send(_data: dict[str, JsonValue]) -> None:
+            sent.set()
+
+        sender.send_event.side_effect = send
+        task = asyncio.create_task(
+            broker.request(
+                response_type=DidReceiveGlobalSettings,
+                context=None,
+                command={"event": "getGlobalSettings", "context": "registration"},
+                timeout=5.0,
+            )
+        )
+        await asyncio.wait_for(sent.wait(), timeout=1)
+        (pending,) = broker._pending.values()
+        task.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=1)
+
+        assert pending.future.cancelled()
+        assert not broker._pending
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize("canonical_response", [False, True])
 def test_correlate_uuid_response(canonical_response: bool) -> None:
     """Correlate both compact and hyphenated UUID response strings."""

@@ -131,11 +131,11 @@ class RequestBroker:
             await self.send_event({**command, "id": request_id.hex})
             if timeout is None:
                 return await future
-            try:
-                return await asyncio.wait_for(future, timeout)
-            except asyncio.TimeoutError as exc:
+            done, _ = await asyncio.wait([future], timeout=timeout)
+            if not done:
                 msg = f"Timed out waiting for {response_type.__name__} (request id {request_id})."
-                raise TimeoutError(msg) from exc
+                raise TimeoutError(msg)
+            return future.result()
         finally:
             self._pending.pop(request_id, None)
             if not future.done():

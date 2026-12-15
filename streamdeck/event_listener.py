@@ -9,8 +9,9 @@ are registered separately by `PluginManager`.
 A listener may raise `StopStreaming` to request shutdown of the merged stream.
 Normal completion or an unexpected failure only ends that listener; the
 manager keeps the stream open until a listener requests stream-wide shutdown
-or the consumer exits the managed lifecycle. During cleanup, the manager
-cancels and awaits each started task and stops its listener.
+or the consumer exits the managed lifecycle. Termination promptly interrupts
+active consumption; the manager joins the tasks that own listener resources
+when its managed lifetime ends.
 """
 
 from __future__ import annotations
@@ -18,10 +19,10 @@ from __future__ import annotations
 import asyncio
 import sys
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
+from contextlib import aclosing, asynccontextmanager
 from enum import Enum, auto
 from logging import getLogger
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from typing_extensions import sentinel
 
@@ -32,7 +33,7 @@ if sys.version_info < (3, 11):
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Coroutine
+    from collections.abc import AsyncGenerator, AsyncIterator, Coroutine
     from types import TracebackType
     from typing import Any, ClassVar
 
@@ -55,46 +56,6 @@ class StopStreaming(Exception):  # noqa: N818
     stream-wide control signal rather than logging it as an unexpected
     listener failure.
     """
-
-
-@dataclass
-class _ListenerRegistration:
-    """Keep one listener together with the task that runs it, if started."""
-
-    listener: EventListener
-    task: asyncio.Task[None] | None = None
-    _listener_stopped: bool = field(default=False, init=False)
-    _listener_stop_lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
-
-    async def stop_listener(self) -> None:
-        """Serialize stop attempts and do not repeat successful cleanup."""
-        async with self._listener_stop_lock:
-            if self._listener_stopped:
-                return
-
-            await self.listener.stop()
-            self._listener_stopped = True
-
-    async def cleanup(self) -> list[BaseException]:
-        """Stop this listener and await its task, collecting either failure."""
-        task = self.task
-        if task is None:
-            return []
-
-        if not task.done():
-            task.cancel()
-
-        stop_result, task_result = await asyncio.gather(
-            self.stop_listener(), task, return_exceptions=True
-        )
-        errors: list[BaseException] = []
-        if isinstance(stop_result, BaseException):
-            errors.append(stop_result)
-        if isinstance(task_result, BaseException) and not isinstance(
-            task_result, asyncio.CancelledError
-        ):
-            errors.append(task_result)
-        return errors
 
 
 class _LifecycleState(Enum):
@@ -120,11 +81,12 @@ class EventListenerManager:
 
     def __init__(self) -> None:
         """Initialize an empty listener registry and its shared event queue."""
-        self._listeners: list[_ListenerRegistration] = []
+        self._listeners: list[EventListener] = []
+        self._listener_tasks: list[asyncio.Task[list[BaseException]]] = []
+        self._cancellable_tasks: set[asyncio.Task[list[BaseException]]] = set()
         self._event_queue: asyncio.Queue[str | bytes | _END_OF_STREAM] = asyncio.Queue()
         self._state = _LifecycleState.NEW
         self._terminal_enqueued = False
-        self._stop_lock = asyncio.Lock()
 
     def add_listener(self, listener: EventListener) -> None:
         """Register a listener before the manager starts.
@@ -135,13 +97,8 @@ class EventListenerManager:
 
         Args:
             listener: The async event source to add to the merged stream.
-
-        Raises:
-            RuntimeError: If the manager has already started or begun shutdown.
         """
-        if self._state is not _LifecycleState.NEW:
-            raise RuntimeError("Cannot register listeners after startup or shutdown.")
-        self._listeners.append(_ListenerRegistration(listener))
+        self._listeners.append(listener)
 
     async def start(self) -> None:
         """Start the registered listener tasks, rolling back partial startup.
@@ -155,16 +112,17 @@ class EventListenerManager:
         self._state = _LifecycleState.RUNNING
         logger.info("Starting event stream.")
         try:
-            for registration in self._listeners:
-                pump: Coroutine[Any, Any, None] = self._pump(registration)
+            for listener in self._listeners:
+                runner: Coroutine[Any, Any, list[BaseException]] = self._run_listener(listener)
                 try:
-                    registration.task = asyncio.create_task(
-                        pump,
-                        name=f"event-listener-{type(registration.listener).__name__}",
+                    task = asyncio.create_task(
+                        runner,
+                        name=f"event-listener-{type(listener).__name__}",
                     )
                 except BaseException:
-                    pump.close()
+                    runner.close()
                     raise
+                self._listener_tasks.append(task)
         except BaseException as startup_error:
             # Roll back here because a failed __aenter__ does not trigger __aexit__.
             try:
@@ -179,6 +137,14 @@ class EventListenerManager:
                     "Listener startup rollback failed while preserving %s",
                     type(startup_error).__name__,
                 )
+            except BaseException as rollback_error:
+                # A new cancellation or other non-Exception signal must propagate.
+                logger.exception(
+                    "Listener startup rollback interrupted by %s while handling %s",
+                    type(rollback_error).__name__,
+                    type(startup_error).__name__,
+                )
+                raise
             raise
 
     async def __aenter__(self) -> Self:
@@ -216,99 +182,170 @@ class EventListenerManager:
                 type(exc_val).__name__,
             )
 
-    def _enqueue_terminal(self) -> None:
-        """Commit graceful termination once, waking a waiting consumer."""
-        if not self._terminal_enqueued:
-            self._terminal_enqueued = True
-            self._event_queue.put_nowait(_END_OF_STREAM)
+    def _end_ingress(self) -> None:
+        """Commit termination and interrupt active consumers exactly once."""
+        if self._terminal_enqueued:
+            return
 
-    async def _pump(self, registration: _ListenerRegistration) -> None:
-        """Forward one listener's messages and relay stream-wide stop requests.
+        self._terminal_enqueued = True
+        self._event_queue.put_nowait(_END_OF_STREAM)
 
-        A normal return simply ends this listener's task; it does not end the
-        merged stream. `StopStreaming` places the manager's end-of-stream
-        sentinel in the shared queue. Any other exception is logged and
-        isolated to this listener. Cancellation is allowed to propagate so
-        the manager can await task completion during cleanup.
+        # The listener reporting termination is already unwinding naturally.
+        current_task = asyncio.current_task()
+        for task in self._cancellable_tasks:
+            if task is not current_task:
+                task.cancel()
 
-        Args:
-            registration: The event source and its task.
+    async def _run_listener(self, listener: EventListener) -> list[BaseException]:  # noqa: PLR0912, PLR0915
+        """Own one listener's acquisition, consumption and finalization.
+
+        Acquisition finishes or fails before shutdown can proceed. Only event
+        consumption can be cancelled by the manager. Return a finalization
+        failure through the task result, retaining preceding failures through
+        ordinary Python exception chaining.
         """
-        listener = registration.listener
+        # Ingress may end before this task's first scheduled execution.
+        if self._state is not _LifecycleState.RUNNING or self._terminal_enqueued:
+            return []
+
+        opened = False
+        source_error: BaseException | None = None
         try:
-            async for message in listener.listen():
-                await self._event_queue.put(message)
-        except StopStreaming:
-            logger.debug("Event listener requested to stop streaming.")
-            self._enqueue_terminal()
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.exception(
-                "Unexpected error in listener %s. Stopping just this listener.", listener
-            )
-            try:
-                await registration.stop_listener()
-            except Exception:
-                logger.exception("Failed to stop listener %s after its failure.", listener)
+            async with listener.open():
+                opened = True
+                # Ingress can end while resource acquisition is suspended.
+                if (
+                    cast("_LifecycleState", self._state) is not _LifecycleState.RUNNING
+                    or self._terminal_enqueued
+                ):
+                    return []
 
-    async def stop(self) -> None:
-        """Stop started listeners and wait for their tasks to finish.
+                try:
+                    events = listener.listen()
+                except BaseException as error:
+                    # A synchronous generator factory can fail before entering aclosing.
+                    source_error = error
+                    if isinstance(error, StopStreaming):
+                        logger.debug("Event listener requested to stop streaming.")
+                        self._end_ingress()
+                    elif isinstance(error, Exception):
+                        logger.exception(
+                            "Unexpected error in listener %s. Stopping just this listener.",
+                            listener,
+                        )
+                    raise
 
-        Wake a waiting stream consumer after previously queued messages.
-        Every started listener's stop hook is attempted, even if another fails.
-        Registered listeners without a task have not entered the managed lifecycle.
-        Concurrent shutdown calls are serialized. Once cleanup has returned
-        its outcomes, subsequent calls do nothing. If awaiting cleanup is
-        interrupted, a later call can retry it.
+                async with aclosing(events):
+                    task = cast("asyncio.Task[list[BaseException]]", asyncio.current_task())
+                    self._cancellable_tasks.add(task)
+                    try:
+                        async for message in events:
+                            # Iteration can suspend while another task ends ingress.
+                            if cast("bool", self._terminal_enqueued):
+                                break
+                            self._event_queue.put_nowait(message)
+                    except StopStreaming as error:
+                        source_error = error
+                        logger.debug("Event listener requested to stop streaming.")
+                        self._end_ingress()
+                        raise
+                    except Exception as error:
+                        source_error = error
+                        logger.exception(
+                            "Unexpected error in listener %s. Stopping just this listener.",
+                            listener,
+                        )
+                        raise
+                    except BaseException as error:
+                        # asyncio.CancelledError inherits from BaseException, not Exception.
+                        # Record it so cancellation is not mistaken for a finalization failure.
+                        source_error = error
+                        raise
+                    finally:
+                        self._cancellable_tasks.remove(task)
+        except BaseException as error:
+            if not opened:
+                source_error = error
+                if isinstance(error, StopStreaming):
+                    logger.debug("Event listener requested to stop streaming.")
+                    self._end_ingress()
+                elif isinstance(error, Exception):
+                    logger.exception(
+                        "Unexpected error in listener %s. Stopping just this listener.",
+                        listener,
+                    )
+            elif error is not source_error:
+                logger.exception("Listener finalization failed: %s", listener)
+                return [error]
+
+        if source_error is not None and not isinstance(source_error, Exception):
+            raise source_error
+        return []
+
+    async def stop(self) -> None:  # noqa: PLR0912
+        """Interrupt listening and join every owned listener lifetime.
+
+        Concurrent callers share the same task lifetimes. Cancellation of a
+        caller is deferred until all listeners have finalized. Concurrent
+        callers already waiting for shutdown observe the same cleanup outcomes.
 
         Raises:
             ExceptionGroup: One or more ordinary listener cleanup failures.
-            BaseException: A cancellation or other non-Exception cleanup failure.
+            BaseException: Cancellation or another non-Exception failure.
         """
         if self._state is _LifecycleState.STOPPED:
             return
+        # Ingress may already have ended while the managed scope is still active.
+        if self._state is not _LifecycleState.STOPPING:
+            if self._state is _LifecycleState.RUNNING:
+                self._end_ingress()
+            self._state = _LifecycleState.STOPPING
 
-        # Wake an existing consumer without changing FIFO delivery.
-        if self._state is _LifecycleState.RUNNING:
-            self._enqueue_terminal()
+        # Join all owned tasks without forwarding cancellation to their finalizers.
+        cancellation: asyncio.CancelledError | None = None
+        while self._listener_tasks:
+            try:
+                await asyncio.wait(self._listener_tasks)
+                break
+            except asyncio.CancelledError as exc:
+                # Defer repeated cancellation until every finalizer has finished.
+                cancellation = exc if cancellation is None else cancellation
 
-        # Reject new work immediately, even while waiting for the cleanup lock.
-        self._state = _LifecycleState.STOPPING
-        async with self._stop_lock:
-            # Another caller may have completed cleanup while we waited.
-            if self._state is _LifecycleState.STOPPED:
-                return
+        self._state = _LifecycleState.STOPPED
+        if cancellation is not None:
+            # Retrieve unexpected task exceptions without replacing caller cancellation.
+            for task in self._listener_tasks:
+                if not task.cancelled():
+                    task.exception()
+            raise cancellation
 
-            ordinary_errors: list[Exception] = []
-            first_base_exception: BaseException | None = None
+        ordinary_errors: list[Exception] = []
+        for task in self._listener_tasks:
+            if task.cancelled():
+                continue
+            for cleanup_error in task.result():
+                if not isinstance(cleanup_error, Exception):
+                    raise cleanup_error
+                ordinary_errors.append(cleanup_error)
+        if ordinary_errors:
+            raise ExceptionGroup("Event listener cleanup failed", ordinary_errors)
 
-            for result_errors in await asyncio.gather(
-                *(registration.cleanup() for registration in self._listeners),
-                return_exceptions=True,
-            ):
-                for error in (
-                    [result_errors] if isinstance(result_errors, BaseException) else result_errors
-                ):
-                    logger.error(
-                        "Listener cleanup failed: %s",
-                        error,
-                        exc_info=(type(error), error, error.__traceback__),
-                    )
-                    if isinstance(error, Exception):
-                        ordinary_errors.append(error)
-                    elif first_base_exception is None:
-                        first_base_exception = error
+    async def event_stream(self) -> AsyncIterator[str | bytes]:
+        """Yield messages from the registered listeners until shutdown.
 
-            # Interrupted cleanup leaves the state as STOPPING so it can be retried.
-            self._state = _LifecycleState.STOPPED
-            if first_base_exception is not None:
-                raise first_base_exception
-            if ordinary_errors:
-                raise ExceptionGroup("Event listener cleanup failed", ordinary_errors)
+        The caller owns the manager's lifetime, preferably through its async
+        context manager. Iteration neither starts nor stops listeners.
+        Normal completion of an individual listener does not end the stream.
 
-    async def _iter_messages(self) -> AsyncIterator[str | bytes]:
-        """Consume queued messages until a listener requests shutdown."""
+        Yields:
+            The `str` or `bytes` message emitted by a registered listener.
+
+        Raises:
+            RuntimeError: If the manager is not running.
+            TypeError: If the queue contains an unexpected item.
+        """
+        if self._state is not _LifecycleState.RUNNING:
+            raise RuntimeError("The event listener manager is not running.")
         while True:
             item = await self._event_queue.get()
             if item is _END_OF_STREAM:
@@ -317,30 +354,6 @@ class EventListenerManager:
                 raise TypeError(f"Unexpected event queue item: {item!r}")
             yield item
 
-    async def event_stream(self) -> AsyncIterator[str | bytes]:
-        """Yield messages from the registered listeners until shutdown.
-
-        When called inside an explicit manager lifecycle, iteration does not
-        start or stop listeners. For existing direct callers that have not
-        started the manager, the iterator owns an implicit lifecycle.
-        Normal completion of an individual listener does not end the stream.
-
-        Yields:
-            The `str` or `bytes` message emitted by a registered listener.
-
-        Raises:
-            RuntimeError: If the manager has already begun shutdown.
-        """
-        if self._state in (_LifecycleState.STOPPING, _LifecycleState.STOPPED):
-            raise RuntimeError("The event listener manager has been stopped.")
-        if self._state is _LifecycleState.RUNNING:
-            async for item in self._iter_messages():
-                yield item
-        else:
-            async with self:
-                async for item in self._iter_messages():
-                    yield item
-
 
 class EventListener(ABC):
     """Base class for async sources of plugin events.
@@ -348,9 +361,9 @@ class EventListener(ABC):
     Subclasses yield JSON messages as strings or bytes from :meth:`listen` and
     declare the event models those messages may represent in `event_models`.
     The :class:`EventListenerManager` runs each listener as an asyncio task and
-    merges its output with messages from other listeners. Implementations that
-    wait for input should use cancellable async I/O and release resources in
-    `stop` or in a `finally` block.
+    merges its output with messages from other listeners. Implementations are
+    long-lived event producers. Use cancellable async I/O while listening and
+    manage owned resources in :meth:`open`.
     """
 
     event_models: ClassVar[list[type[EventBase]]]
@@ -361,14 +374,27 @@ class EventListener(ABC):
     listener subclass should define this list.
     """
 
+    @asynccontextmanager
+    async def open(self) -> AsyncIterator[None]:
+        """Establish the listener's optional resource context.
+
+        Override to acquire and release owned resources in one lexical scope.
+        Acquisition must finish or fail in a reasonable time; shutdown waits
+        for it to complete. Roll back partial acquisition on failure. The
+        manager closes the event generator before exiting this context.
+        Do not suppress exceptions raised by the managed execution.
+        """
+        yield
+
     @abstractmethod
-    def listen(self) -> AsyncIterator[str | bytes]:
+    def listen(self) -> AsyncGenerator[str | bytes, None]:
         """Listen for events and yield each message as it arrives.
 
-        This method must return an async iterator yielding JSON strings or
+        This method must return an async generator yielding JSON strings or
         bytes. It is consumed in a task managed by :class:`EventListenerManager`;
         implementations should avoid blocking the event loop and should use
-        awaitable, cancellable operations for I/O.
+        awaitable, cancellable operations for I/O. Wait for events indefinitely;
+        keep mandatory resource release in :meth:`open`.
 
         Yields:
             A JSON message that can be validated against `event_models`.
@@ -376,17 +402,4 @@ class EventListener(ABC):
         Raises:
             StopStreaming: To request termination of the entire merged stream.
             asyncio.CancelledError: When the runtime is shutting down.
-        """
-
-    @abstractmethod
-    async def stop(self) -> None:
-        """Stop the listener and release resources it owns.
-
-        The event listener manager calls this during normal stream termination
-        and cancellation, then waits for the listener task to finish. This
-        hook must be safe to call repeatedly and after partial startup.
-        Resources acquired before the listener is started belong to their
-        acquiring scope, not the listener manager. It
-        should release resources even when the listener's iterator is blocked
-        on I/O.
         """

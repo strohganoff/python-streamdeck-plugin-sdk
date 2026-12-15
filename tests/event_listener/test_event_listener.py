@@ -478,8 +478,8 @@ def test_start_rolls_back_partial_task_creation(monkeypatch: pytest.MonkeyPatch)
         create_task = asyncio.create_task
 
         def fail_second(
-            coroutine: Coroutine[Any, Any, list[BaseException]], *, name: str
-        ) -> asyncio.Task[list[BaseException]]:
+            coroutine: Coroutine[Any, Any, BaseException | None], *, name: str
+        ) -> asyncio.Task[BaseException | None]:
             if manager._listener_tasks:
                 raise RuntimeError("task creation failed")
             return create_task(coroutine, name=name)
@@ -531,8 +531,8 @@ def test_startup_rollback_preserves_failure_policy(
         create_task = asyncio.create_task
 
         def fail_second(
-            coroutine: Coroutine[Any, Any, list[BaseException]], *, name: str
-        ) -> asyncio.Task[list[BaseException]]:
+            coroutine: Coroutine[Any, Any, BaseException | None], *, name: str
+        ) -> asyncio.Task[BaseException | None]:
             if manager._listener_tasks:
                 raise startup_error
             return create_task(coroutine, name=name)
@@ -752,7 +752,7 @@ def test_failed_listener_is_not_stopped_again_at_shutdown() -> None:
         manager.add_listener(listener)
         async with manager:
             task = manager._listener_tasks[0]
-            await asyncio.wait_for(task, timeout=1)
+            assert await asyncio.wait_for(task, timeout=1) is None
             listener.finalize.assert_awaited_once()
         listener.finalize.assert_awaited_once()
 
@@ -926,7 +926,7 @@ def test_source_and_finalization_failures_are_preserved(
         assert await asyncio.wait_for(anext(stream), timeout=1) == "healthy"
         await stream.aclose()
         # The finalization failure is logged before shutdown collects task results.
-        await asyncio.wait_for(manager._listener_tasks[0], timeout=1)
+        assert await asyncio.wait_for(manager._listener_tasks[0], timeout=1) is cleanup_error
         records = [
             record
             for record in caplog.records

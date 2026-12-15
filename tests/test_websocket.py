@@ -202,8 +202,8 @@ def test_websocket_context_propagates_new_cleanup_cancellation(port_number: int)
     asyncio.run(scenario())
 
 
-def test_listener_stop_does_not_close_transport(port_number: int) -> None:
-    """The listener's stop hook leaves connection cleanup to the transport."""
+def test_listener_context_does_not_close_transport(port_number: int) -> None:
+    """The listener's resource context leaves connection cleanup to the transport."""
 
     async def scenario() -> None:
         transport = WebSocketTransport(port_number)
@@ -211,7 +211,8 @@ def test_listener_stop_does_not_close_transport(port_number: int) -> None:
         connection.close = AsyncMock()
         transport._connection = connection
         listener = WebSocketEventListener(transport)
-        await listener.stop()
+        async with listener.open():
+            pass
         connection.close.assert_not_awaited()
         assert transport._connection is connection
         await transport.stop()

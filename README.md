@@ -368,14 +368,14 @@ To create a custom event listener:
 
 1. Create new event model that inherits from `EventBase[Literal["eventName"]]`.
 2. Create a new class that inherits from `EventListener`.
-    a. Implement the required `listen` and `stop` methods. The `listen` method should yield results as a json string that matches the new event model.
+    a. Implement the required `listen()` async generator. It should wait for events indefinitely and yield JSON matching the new event model. Override `open()` only if the listener owns resources.
     b. List the new event classes in the `event_models` class variable of the new `EventListener` class.
 3. Configure your plugin in its `pyproject.toml` file to use your custom listener.
 
 ```python
 # custom_listener.py
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from typing import Literal
 
 from streamdeck.event_listener import EventListener
@@ -391,20 +391,22 @@ class MyCustomEvent(EventBase[Literal["somethingHappened"]]):
 class MyCustomEventListener(EventListener):
     event_models = [MyCustomEvent]
 
-    async def listen(self) -> AsyncIterator[str | bytes]:
+    async def listen(self) -> AsyncGenerator[str | bytes, None]:
         # Replace wait_for_status() with cancellable async I/O for your source.
         while True:
             result = await wait_for_status()
             yield json.dumps({"event": "somethingHappened", "result": result})
-
-    async def stop(self) -> None:
-        # Close any subscription or other resources owned by this listener.
-        await close_status_subscription()
 ```
 
 Listeners run as asyncio tasks, so their I/O must not block the event loop.
-`stop()` should be safe after partial startup and release resources even when
-`listen()` is waiting for input.
+If a listener owns resources, override the default no-op `open()` async context
+manager (using `contextlib.asynccontextmanager`) and acquire and release its
+resources there. The SDK calls `listen()` inside that context and closes the
+event generator before releasing the resources. Resource acquisition must finish
+or fail in a reasonable time, since shutdown waits for acquisition to complete.
+Acquisition must roll back partial resources on failure. Do not suppress
+exceptions in the resource context. Keep mandatory resource release out of
+cancellable event consumption.
 
 ### Configuring Your Custom Listener
 

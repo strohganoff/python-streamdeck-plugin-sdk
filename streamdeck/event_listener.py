@@ -91,8 +91,8 @@ class EventListenerManager:
     def __init__(self) -> None:
         """Initialize an empty listener registry and its shared event queue."""
         self._listeners: list[EventListener] = []
-        self._listener_tasks: list[asyncio.Task[list[BaseException]]] = []
-        self._cancellable_tasks: set[asyncio.Task[list[BaseException]]] = set()
+        self._listener_tasks: list[asyncio.Task[BaseException | None]] = []
+        self._cancellable_tasks: set[asyncio.Task[BaseException | None]] = set()
         self._event_queue: asyncio.Queue[str | bytes | _END_OF_STREAM | FatalStreamError] = (
             asyncio.Queue()
         )
@@ -124,7 +124,7 @@ class EventListenerManager:
         logger.info("Starting event stream.")
         try:
             for listener in self._listeners:
-                runner: Coroutine[Any, Any, list[BaseException]] = self._run_listener(listener)
+                runner: Coroutine[Any, Any, BaseException | None] = self._run_listener(listener)
                 try:
                     task = asyncio.create_task(
                         runner,
@@ -207,7 +207,7 @@ class EventListenerManager:
             if task is not current_task:
                 task.cancel()
 
-    async def _run_listener(self, listener: EventListener) -> list[BaseException]:  # noqa: PLR0912, PLR0915
+    async def _run_listener(self, listener: EventListener) -> BaseException | None:  # noqa: PLR0912, PLR0915
         """Own one listener's acquisition, consumption and finalization.
 
         Acquisition finishes or fails before shutdown can proceed. Only event
@@ -217,7 +217,7 @@ class EventListenerManager:
         """
         # Ingress may end before this task's first scheduled execution.
         if self._state is not _LifecycleState.RUNNING or self._terminal_enqueued:
-            return []
+            return None
 
         opened = False
         source_error: BaseException | None = None
@@ -229,7 +229,7 @@ class EventListenerManager:
                     cast("_LifecycleState", self._state) is not _LifecycleState.RUNNING
                     or self._terminal_enqueued
                 ):
-                    return []
+                    return None
 
                 try:
                     events = listener.listen()
@@ -249,7 +249,7 @@ class EventListenerManager:
                     raise
 
                 async with aclosing(events):
-                    task = cast("asyncio.Task[list[BaseException]]", asyncio.current_task())
+                    task = cast("asyncio.Task[BaseException | None]", asyncio.current_task())
                     self._cancellable_tasks.add(task)
                     try:
                         async for message in events:
@@ -295,11 +295,11 @@ class EventListenerManager:
                     )
             elif error is not source_error:
                 logger.exception("Listener finalization failed: %s", listener)
-                return [error]
+                return error
 
         if source_error is not None and not isinstance(source_error, Exception):
             raise source_error
-        return []
+        return None
 
     async def stop(self) -> None:  # noqa: PLR0912
         """Interrupt listening and join every owned listener lifetime.
@@ -342,10 +342,12 @@ class EventListenerManager:
         for task in self._listener_tasks:
             if task.cancelled():
                 continue
-            for cleanup_error in task.result():
-                if not isinstance(cleanup_error, Exception):
-                    raise cleanup_error
-                ordinary_errors.append(cleanup_error)
+            cleanup_error = task.result()
+            if cleanup_error is None:
+                continue
+            if not isinstance(cleanup_error, Exception):
+                raise cleanup_error
+            ordinary_errors.append(cleanup_error)
         if ordinary_errors:
             raise ExceptionGroup("Event listener cleanup failed", ordinary_errors)
 

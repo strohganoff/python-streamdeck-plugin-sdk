@@ -114,6 +114,71 @@ def test_stop_streaming_ends_the_merged_stream() -> None:
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("suppress_cancellation", [False, True])
+def test_terminal_signal_ends_ingress_before_manager_exit(suppress_cancellation: bool) -> None:
+    """Preserve accepted events and finalize producers without waiting for scope exit."""
+
+    async def scenario() -> None:
+        manager = EventListenerManager()
+        listening = asyncio.Event()
+        peer_finalizing = asyncio.Event()
+        reporter_finalizing = asyncio.Event()
+        finish_cleanup = asyncio.Event()
+
+        class PeerListener(ListListener):
+            async def listen(self) -> AsyncGenerator[str, None]:
+                yield "before"
+                listening.set()
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    if not suppress_cancellation:
+                        raise
+                    yield "after"
+                pytest.fail("Consumption continued after ingress ended")
+
+            async def finalize(self) -> None:
+                peer_finalizing.set()
+                await finish_cleanup.wait()
+                await super().finalize()
+
+        class ReporterListener(ListListener):
+            async def listen(self) -> AsyncGenerator[str, None]:
+                await listening.wait()
+                raise StopStreaming
+                yield "unreachable"
+
+            async def finalize(self) -> None:
+                reporter_finalizing.set()
+                await finish_cleanup.wait()
+                await super().finalize()
+
+        peer = PeerListener([])
+        reporter = ReporterListener([])
+        manager.add_listener(peer)
+        manager.add_listener(reporter)
+        async with manager:
+            try:
+                await asyncio.wait_for(peer_finalizing.wait(), timeout=1)
+                await asyncio.wait_for(reporter_finalizing.wait(), timeout=1)
+                # Ingress can end before the consumer starts iterating.
+                assert [event async for event in manager.event_stream()] == ["before"]
+                assert manager._event_queue.empty()
+
+                shutdown = asyncio.create_task(manager.stop())
+                await asyncio.sleep(0)
+                assert not shutdown.done()
+            finally:
+                finish_cleanup.set()
+            await asyncio.wait_for(shutdown, timeout=1)
+
+        assert peer.stopped
+        assert reporter.stopped
+        assert manager._event_queue.empty()
+
+    asyncio.run(scenario())
+
+
 def test_cleanup_attempts_every_listener_when_a_stop_hook_fails() -> None:
     """Verify other listeners are stopped even when a resource finalizer raises."""
 
@@ -128,11 +193,11 @@ def test_cleanup_attempts_every_listener_when_a_stop_hook_fails() -> None:
 
     async def scenario() -> None:
         manager = EventListenerManager()
-        manager.add_listener(StopListener([]))
         failing_listener = FailingStopListener()
         other_listener = ListListener([])
         manager.add_listener(failing_listener)
         manager.add_listener(other_listener)
+        manager.add_listener(StopListener([]))
 
         async def consume() -> None:
             async with manager:
@@ -193,9 +258,9 @@ def test_event_stream_groups_multiple_listener_cleanup_errors() -> None:
 
     async def scenario() -> None:
         manager = EventListenerManager()
-        manager.add_listener(StopListener([]))
         manager.add_listener(FailingStopListener("first stop failed"))
         manager.add_listener(FailingStopListener("second stop failed"))
+        manager.add_listener(StopListener([]))
 
         async def consume() -> None:
             async with manager:
@@ -731,8 +796,9 @@ def test_failure_cleanup_is_not_interrupted_by_manager_shutdown() -> None:
     asyncio.run(scenario())
 
 
-def test_shutdown_before_listener_task_starts_skips_acquisition() -> None:
-    """Immediate shutdown joins scheduled listeners without opening resources."""
+@pytest.mark.parametrize("terminal_signal", [False, True])
+def test_shutdown_before_listener_task_starts_skips_acquisition(terminal_signal: bool) -> None:
+    """Immediate termination skips resources of listeners that have not started."""
 
     async def scenario() -> None:
         manager = EventListenerManager()
@@ -745,8 +811,12 @@ def test_shutdown_before_listener_task_starts_skips_acquisition() -> None:
                 opened = True
                 yield
 
+        if terminal_signal:
+            manager.add_listener(StopListener([]))
         manager.add_listener(OpeningListener([]))
         await manager.start()
+        if terminal_signal:
+            assert [event async for event in manager.event_stream()] == []
         await manager.stop()
         assert not opened
         assert all(task.done() for task in manager._listener_tasks)
@@ -754,8 +824,11 @@ def test_shutdown_before_listener_task_starts_skips_acquisition() -> None:
     asyncio.run(scenario())
 
 
-def test_shutdown_waits_for_acquisition_without_starting_consumption() -> None:
-    """Opening a resource is protected; no listening begins after shutdown."""
+@pytest.mark.parametrize("terminal_signal", [False, True])
+def test_shutdown_waits_for_acquisition_without_starting_consumption(
+    terminal_signal: bool,
+) -> None:
+    """Opening a resource is protected; no listening begins after termination."""
 
     async def scenario() -> None:
         manager = EventListenerManager()
@@ -777,14 +850,29 @@ def test_shutdown_waits_for_acquisition_without_starting_consumption() -> None:
                 pytest.fail("Consumption started after shutdown")
                 yield "unreachable"
 
+        class ReporterListener(ListListener):
+            async def listen(self) -> AsyncGenerator[str, None]:
+                await opening.wait()
+                raise StopStreaming
+                yield "unreachable"
+
         manager.add_listener(OpeningListener([]))
+        if terminal_signal:
+            manager.add_listener(ReporterListener([]))
         await manager.start()
         await asyncio.wait_for(opening.wait(), timeout=1)
-        shutdown = asyncio.create_task(manager.stop())
-        await asyncio.sleep(0)
-        assert not shutdown.done()
-        finish_open.set()
-        await asyncio.wait_for(shutdown, timeout=1)
+        if terminal_signal:
+            assert [event async for event in manager.event_stream()] == []
+            # The resource must finish acquisition and release before stop is called.
+            finish_open.set()
+            await asyncio.wait_for(released.wait(), timeout=1)
+            await manager.stop()
+        else:
+            shutdown = asyncio.create_task(manager.stop())
+            await asyncio.sleep(0)
+            assert not shutdown.done()
+            finish_open.set()
+            await asyncio.wait_for(shutdown, timeout=1)
         assert released.is_set()
 
     asyncio.run(scenario())
@@ -922,17 +1010,26 @@ def test_fatal_listener_failure_terminates_merged_stream() -> None:
     """Deliver earlier messages, propagate the fatal error, and stop every listener."""
     error = FatalStreamError("Essential source failed")
 
-    class FailingListener(ListListener):
-        async def listen(self) -> AsyncGenerator[str, None]:
-            yield "first"
-            raise error
-
     async def scenario() -> None:
         manager = EventListenerManager()
+        listening = asyncio.Event()
+
+        class PeerListener(ListListener):
+            async def listen(self) -> AsyncGenerator[str, None]:
+                listening.set()
+                await asyncio.Event().wait()
+                yield "unreachable"
+
+        class FailingListener(ListListener):
+            async def listen(self) -> AsyncGenerator[str, None]:
+                await listening.wait()
+                yield "first"
+                raise error
+
         failing = FailingListener([])
-        other = ListListener([])
-        manager.add_listener(failing)
+        other = PeerListener([])
         manager.add_listener(other)
+        manager.add_listener(failing)
 
         async with manager:
             stream = manager.event_stream()
@@ -941,8 +1038,53 @@ def test_fatal_listener_failure_terminates_merged_stream() -> None:
                 await asyncio.wait_for(anext(stream), timeout=1)
             assert caught.value is error
 
-        assert failing.stopped
-        assert other.stopped
+            # Fatal ingress termination also finalizes active peers before scope exit.
+            await asyncio.wait_for(asyncio.wait(manager._listener_tasks), timeout=1)
+            assert failing.stopped
+            assert other.stopped
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("failure_stage", ["acquisition", "factory"])
+def test_fatal_listener_startup_failure_ends_ingress(failure_stage: str) -> None:
+    """Propagate fatal acquisition or generator construction failures to the consumer."""
+    error = FatalStreamError("Essential source startup failed")
+
+    async def scenario() -> None:
+        manager = EventListenerManager()
+        listening = asyncio.Event()
+
+        class PeerListener(ListListener):
+            async def listen(self) -> AsyncGenerator[str, None]:
+                listening.set()
+                await asyncio.Event().wait()
+                yield "unreachable"
+
+        class FailingListener(ListListener):
+            @asynccontextmanager
+            async def open(self) -> AsyncIterator[None]:
+                await listening.wait()
+                async with super().open():
+                    if failure_stage == "acquisition":
+                        raise error
+                    yield
+
+            def listen(self) -> AsyncGenerator[str, None]:
+                raise error
+
+        peer = PeerListener([])
+        failing = FailingListener([])
+        manager.add_listener(peer)
+        manager.add_listener(failing)
+
+        async with manager:
+            with pytest.raises(FatalStreamError) as caught:
+                await asyncio.wait_for(anext(manager.event_stream()), timeout=1)
+            assert caught.value is error
+            await asyncio.wait_for(asyncio.wait(manager._listener_tasks), timeout=1)
+            assert peer.stopped
+            assert failing.stopped
 
     asyncio.run(scenario())
 
@@ -987,10 +1129,11 @@ def test_terminal_signal_prevents_later_queue_items(first_is_fatal: bool) -> Non
 
     async def scenario() -> None:
         manager = EventListenerManager()
-        release_late = asyncio.Event()
+        listening = asyncio.Event()
 
         class FirstListener(ListListener):
             async def listen(self) -> AsyncGenerator[str, None]:
+                await listening.wait()
                 yield "before"
                 if first_is_fatal:
                     raise first_error
@@ -998,18 +1141,22 @@ def test_terminal_signal_prevents_later_queue_items(first_is_fatal: bool) -> Non
 
         class LateListener(ListListener):
             async def listen(self) -> AsyncGenerator[str, None]:
-                await release_late.wait()
-                yield "after"
-                if first_is_fatal:
-                    raise StopStreaming
-                raise FatalStreamError("later fatal failure")
+                listening.set()
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    # A peer may report another terminal signal during cancellation.
+                    if first_is_fatal:
+                        raise StopStreaming from None
+                    raise FatalStreamError("later fatal failure") from None
+                yield "unreachable"
 
-        manager.add_listener(FirstListener([]))
         manager.add_listener(LateListener([]))
+        manager.add_listener(FirstListener([]))
 
         async with manager:
-            first_task = manager._listener_tasks[0]
-            late_task = manager._listener_tasks[1]
+            late_task = manager._listener_tasks[0]
+            first_task = manager._listener_tasks[1]
             await asyncio.wait_for(first_task, timeout=1)
             stream = manager.event_stream()
             assert await asyncio.wait_for(anext(stream), timeout=1) == "before"
@@ -1021,8 +1168,7 @@ def test_terminal_signal_prevents_later_queue_items(first_is_fatal: bool) -> Non
                 with pytest.raises(StopAsyncIteration):
                     await asyncio.wait_for(anext(stream), timeout=1)
 
-            # Simulate the period when dispatch is draining after routing ends.
-            release_late.set()
+            # The cancelled peer's terminal signal must not replace the first.
             await asyncio.wait_for(late_task, timeout=1)
             assert manager._event_queue.empty()
 

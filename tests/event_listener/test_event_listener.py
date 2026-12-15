@@ -907,6 +907,64 @@ def test_iterator_closes_before_resource_context() -> None:
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize(
+    ("iterator_error_type", "resource_error_type"),
+    [
+        (ValueError, RuntimeError),
+        (RuntimeError, asyncio.CancelledError),
+        (asyncio.CancelledError, RuntimeError),
+    ],
+)
+def test_nested_finalization_failures_are_chained(
+    iterator_error_type: type[BaseException],
+    resource_error_type: type[BaseException],
+) -> None:
+    """Propagate the outer finalization failure with the inner failure chained."""
+
+    async def scenario() -> None:
+        manager = EventListenerManager()
+        listening = asyncio.Event()
+        calls: list[str] = []
+        iterator_error = iterator_error_type("iterator cleanup failed")
+        resource_error = resource_error_type("resource cleanup failed")
+
+        class FailingListener(ListListener):
+            async def listen(self) -> AsyncGenerator[str, None]:
+                try:
+                    listening.set()
+                    try:
+                        await asyncio.Event().wait()
+                    except asyncio.CancelledError:
+                        # Suspend at a yield so the failure occurs during explicit aclose().
+                        yield "after cancellation"
+                finally:
+                    calls.append("iterator")
+                    raise iterator_error
+
+            async def finalize(self) -> None:
+                calls.append("resource")
+                raise resource_error
+
+        manager.add_listener(FailingListener([]))
+        await manager.start()
+        await asyncio.wait_for(listening.wait(), timeout=1)
+
+        if isinstance(resource_error, Exception):
+            with pytest.raises(ExceptionGroup) as caught:
+                await manager.stop()
+            assert caught.value.exceptions == (resource_error,)
+        else:
+            with pytest.raises(type(resource_error)) as caught_base:
+                await manager.stop()
+            assert caught_base.value is resource_error
+
+        assert calls == ["iterator", "resource"]
+        assert resource_error.__context__ is iterator_error
+        assert manager._listener_tasks[0].result() is resource_error
+
+    asyncio.run(scenario())
+
+
 def test_source_and_finalization_failures_are_preserved(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

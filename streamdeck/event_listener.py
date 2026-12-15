@@ -330,7 +330,7 @@ class EventListenerManager:
         if ordinary_errors:
             raise ExceptionGroup("Event listener cleanup failed", ordinary_errors)
 
-    async def event_stream(self) -> AsyncIterator[str | bytes]:
+    async def event_stream(self) -> AsyncGenerator[str | bytes, None]:
         """Yield messages from the registered listeners until shutdown.
 
         The caller owns the manager's lifetime, preferably through its async

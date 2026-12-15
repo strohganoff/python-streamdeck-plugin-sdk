@@ -45,7 +45,7 @@ def test_plugin_manager_register_event_listener(plugin_manager: PluginManager) -
 
     # Validate that the PluginManager's EventListenerManager has the listener properly registered.
     assert len(plugin_manager._event_listener_manager._listeners) == 1
-    assert plugin_manager._event_listener_manager._listeners[0].listener == listener
+    assert plugin_manager._event_listener_manager._listeners[0] == listener
 
     # Validate that the PluginManager's EventAdapter has the event model class properly registered.
     assert len(plugin_manager._event_adapter._models) == len(DEFAULT_EVENT_MODELS) + 1
@@ -214,7 +214,6 @@ def test_plugin_manager_can_retry_after_registration_send_fails(
     plugin_manager: PluginManager,
 ) -> None:
     """Retry startup without retaining a reader for the failed transport."""
-
     first_transport = create_autospec(WebSocketTransport, spec_set=True)
     second_transport = create_autospec(WebSocketTransport, spec_set=True)
     for transport in (first_transport, second_transport):
@@ -247,11 +246,11 @@ def test_plugin_manager_can_retry_after_registration_send_fails(
         second_transport.send_event.assert_awaited_once()
         second_transport.receive.assert_awaited_once()
         second_transport.__aexit__.assert_awaited_once()
-        (registration,) = listener_manager._listeners
-        assert isinstance(registration.listener, WebSocketEventListener)
-        assert registration.listener._transport is second_transport
-        assert registration.task is not None
-        assert registration.task.done()
+        (listener,) = listener_manager._listeners
+        assert isinstance(listener, WebSocketEventListener)
+        assert listener._transport is second_transport
+        (task,) = listener_manager._listener_tasks
+        assert task.done()
 
     asyncio.run(scenario())
 

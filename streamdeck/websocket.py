@@ -35,7 +35,7 @@ if sys.version_info < (3, 11):
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncGenerator
     from types import TracebackType
     from typing import ClassVar
 
@@ -149,7 +149,7 @@ class WebSocketEventListener(EventListener):
         """
         self._transport = transport
 
-    async def listen(self) -> AsyncIterator[str | bytes]:
+    async def listen(self) -> AsyncGenerator[str | bytes, None]:
         """Yield frames from the transport's single receive loop."""
         try:
             while True:
@@ -171,6 +171,3 @@ class WebSocketEventListener(EventListener):
                 "Unexpected error while receiving from Stream Deck; stopping the runtime."
             )
             raise FatalStreamError("Failed to receive events from Stream Deck.") from exc
-
-    async def stop(self) -> None:
-        """The runtime owns the transport; listener tasks are stopped by cancellation."""

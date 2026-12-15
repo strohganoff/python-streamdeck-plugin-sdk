@@ -25,9 +25,8 @@ def test_fatal_websocket_failure_unwinds_runtime(
     async def close_transport(*args: object) -> None:
         manager = plugin_manager._event_listener_manager
         assert manager._state is _LifecycleState.STOPPED
-        for registration in manager._listeners:
-            assert registration.task is not None
-            assert registration.task.done()
+        for task in manager._listener_tasks:
+            assert task.done()
 
     patch_websocket_transport.__aexit__.side_effect = close_transport
 

@@ -14,13 +14,13 @@ from streamdeck.websocket import WebSocketTransport
 from tests.test_utils.fake_event_factories import KeyDownEventFactory
 
 
-async def _empty_event_stream() -> AsyncIterator[str]:
+async def _empty_event_stream() -> AsyncGenerator[str, None]:
     if False:
         yield ""
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Callable
+    from collections.abc import AsyncGenerator, Callable
 
     import pytest_mock
 
@@ -138,7 +138,7 @@ def mock_event_listener_manager_with_fake_events(
         KeyDownEventFactory.build(action="my-fake-action-uuid"),
     ]
 
-    async def event_stream() -> AsyncIterator[str]:
+    async def event_stream() -> AsyncGenerator[str, None]:
         for event in fake_event_messages:
             yield event.model_dump_json()
 

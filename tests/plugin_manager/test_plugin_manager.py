@@ -16,6 +16,7 @@ from streamdeck.models.events import (  # , event_adapter
     DEFAULT_EVENT_NAMES,
     EventBase,
 )
+from streamdeck.request_broker import RequestBroker
 from streamdeck.websocket import WebSocketEventListener, WebSocketTransport
 
 
@@ -162,8 +163,9 @@ def test_plugin_manager_stops_listeners_before_closing_websocket(
     patch_event_listener_manager: Mock,
     mock_command_sender: Mock,
     plugin_manager: PluginManager,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Registration precedes listener startup, and listener cleanup precedes close."""
+    """Close listeners, then the broker, then the transport."""
     calls: list[str] = []
 
     async def registration(**kwargs: object) -> None:
@@ -176,6 +178,14 @@ def test_plugin_manager_stops_listeners_before_closing_websocket(
     async def stop_listeners() -> None:
         calls.append("stop listeners")
 
+    close = RequestBroker.close
+
+    def close_broker(broker: RequestBroker) -> None:
+        calls.append("close broker")
+        close(broker)
+
+    monkeypatch.setattr(RequestBroker, "close", close_broker)
+
     async def close_client(*args: object) -> None:
         calls.append("close client")
 
@@ -186,7 +196,13 @@ def test_plugin_manager_stops_listeners_before_closing_websocket(
 
     asyncio.run(plugin_manager.run())
 
-    assert calls == ["register", "start listeners", "stop listeners", "close client"]
+    assert calls == [
+        "register",
+        "start listeners",
+        "stop listeners",
+        "close broker",
+        "close client",
+    ]
     patch_event_listener_manager.stop.assert_awaited_once()
 
 

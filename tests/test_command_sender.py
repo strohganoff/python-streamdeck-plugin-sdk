@@ -1,4 +1,4 @@
-"""Verify outbound Stream Deck command payloads."""
+"""Verify outbound Stream Deck command payloads and settings response correlation."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from unittest.mock import Mock
 import pytest
 
 from streamdeck.command_sender import StreamDeckCommandSender
+from streamdeck.models.events.settings import DidReceiveGlobalSettings
 from streamdeck.request_broker import RequestBroker
 from streamdeck.websocket import WebSocketTransport
 
@@ -188,3 +189,29 @@ def test_send_action_registration_payload(
             "uuid": command_sender._plugin_registration_uuid,
         }
     )
+
+
+def test_wait_for_global_settings_returns_correlated_response(
+    mock_client: Mock,
+    plugin_registration_uuid: str,
+) -> None:
+    """Verify the global settings getter returns the response matched by request ID."""
+    broker = RequestBroker(mock_client)
+    sender = StreamDeckCommandSender(broker, plugin_registration_uuid)
+
+    async def send(data: dict[str, str]) -> None:
+        assert data["event"] == "getGlobalSettings"
+        assert data["context"] == plugin_registration_uuid
+        assert broker.resolve(
+            DidReceiveGlobalSettings.model_validate(
+                {
+                    "event": "didReceiveGlobalSettings",
+                    "id": data["id"],
+                    "payload": {"settings": {"enabled": True}},
+                }
+            )
+        )
+
+    mock_client.send_event.side_effect = send
+    response = asyncio.run(sender.get_global_settings(wait_for_response=True))
+    assert response.payload.settings == {"enabled": True}

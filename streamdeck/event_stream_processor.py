@@ -1,4 +1,4 @@
-"""Process a stream of validated events with sequential dispatch."""
+"""Route validated events to request waiters and sequential handlers."""
 
 from __future__ import annotations
 
@@ -21,6 +21,8 @@ else:
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable
 
+    from streamdeck.request_broker import RequestBroker
+
 
 _END_DISPATCH = sentinel("_END_DISPATCH")
 """Queue marker indicating that the event source has finished routing."""
@@ -31,17 +33,21 @@ class WorkerCancelledError(RuntimeError):
 
 
 class EventStreamProcessor:
-    """Read events concurrently with sequential dispatch."""
+    """Coordinate response routing and sequential event dispatch."""
 
     def __init__(
         self,
+        request_broker: RequestBroker,
         dispatch: Callable[[EventBase], Awaitable[None]],
     ) -> None:
-        """Initialize the processor with the callback used to dispatch events.
+        """Initialize response routing and event dispatch.
 
         Args:
+            request_broker: Broker that resolves matching response events and
+                fails outstanding requests when the event stream ends.
             dispatch: Async callback that processes one validated event.
         """
+        self._request_broker = request_broker
         self._dispatch = dispatch
 
     async def _route_events(
@@ -49,11 +55,25 @@ class EventStreamProcessor:
         events: AsyncGenerator[EventBase, None],
         dispatch_queue: asyncio.Queue[object],
     ) -> None:
-        """Queue validated events in stream order."""
-        async with aclosing(events):
-            async for event in events:
-                await dispatch_queue.put(event)
-        await dispatch_queue.put(_END_DISPATCH)
+        """Resolve response waiters, then queue events for normal dispatch."""
+        try:
+            async with aclosing(events):
+                async for event in events:
+                    self._request_broker.resolve(event)
+                    await dispatch_queue.put(event)
+        except asyncio.CancelledError:
+            self._request_broker.end_response_stream(
+                RuntimeError("The event router was cancelled.")
+            )
+            raise
+        except Exception as exc:
+            self._request_broker.end_response_stream(exc)
+            raise
+        else:
+            self._request_broker.end_response_stream(
+                RuntimeError("The event stream ended before the request completed.")
+            )
+            await dispatch_queue.put(_END_DISPATCH)
 
     async def _dispatch_events(self, dispatch_queue: asyncio.Queue[object]) -> None:
         """Dispatch queued events one at a time, awaiting each handler."""
@@ -74,28 +94,37 @@ class EventStreamProcessor:
             ExceptionGroup: If event routing or dispatch fails or a worker is independently cancelled.
         """
         dispatch_queue: asyncio.Queue[object] = asyncio.Queue()
-        async with TaskGroup() as tasks:
-            router = tasks.create_task(
-                self._route_events(events, dispatch_queue),
-                name="plugin-event-router",
-            )
-            dispatcher = tasks.create_task(
-                self._dispatch_events(dispatch_queue),
-                name="plugin-event-dispatcher",
-            )
-
-            pending = {router, dispatcher}
-            while pending:
-                done, pending = await asyncio.wait(
-                    pending,
-                    return_when=asyncio.FIRST_COMPLETED,
+        try:
+            async with TaskGroup() as tasks:
+                router = tasks.create_task(
+                    self._route_events(events, dispatch_queue),
+                    name="plugin-event-router",
+                )
+                dispatcher = tasks.create_task(
+                    self._dispatch_events(dispatch_queue),
+                    name="plugin-event-dispatcher",
                 )
 
-                # Let TaskGroup propagate ordinary failures without adding a
-                # cancellation error for a sibling that it has cancelled.
-                if any(task.exception() is not None for task in done if not task.cancelled()):
-                    break
+                pending = {router, dispatcher}
+                while pending:
+                    done, pending = await asyncio.wait(
+                        pending,
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
 
-                for task in done:
-                    if task.cancelled():
-                        raise WorkerCancelledError(f"{task.get_name()} was cancelled unexpectedly.")
+                    # Let TaskGroup propagate ordinary failures without adding a
+                    # cancellation error for a sibling that it has cancelled.
+                    if any(task.exception() is not None for task in done if not task.cancelled()):
+                        break
+
+                    for task in done:
+                        if task.cancelled():
+                            raise WorkerCancelledError(
+                                f"{task.get_name()} was cancelled unexpectedly."
+                            )
+        finally:
+            # A worker can be cancelled before its coroutine starts.
+            # Preserve any termination reason already recorded by the router.
+            self._request_broker.end_response_stream(
+                RuntimeError("Event stream processing stopped.")
+            )

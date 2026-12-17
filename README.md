@@ -146,9 +146,39 @@ def handle_will_appear(event_data, action_instance_context):
     current_state = action_instance_context.state
 ```
 
-The SDK seeds `plugin_context` with launch information and updates the contexts from relevant Stream Deck events before user handlers run. `plugin_context` includes the plugin UUID, registration UUID, launch info, and global settings. `device_context` includes a device ID, connection status, and the latest device information. `action_context` identifies an action by UUID. `action_instance_context` identifies one action instance and holds its latest known settings, state, controller, coordinates, and associated action and device. Until an event supplies a value, context fields retain their empty or `None` defaults. The SDK rejects handlers that request a context unavailable for one of their event types.
+The SDK seeds `plugin_context` with launch information. When it dispatches a relevant Stream Deck event, it updates the contexts before running user handlers for that event. `plugin_context` includes the plugin UUID, registration UUID, launch info, and global settings. `device_context` includes a device ID, connection status, and the latest device information. `action_context` identifies an action by UUID. `action_instance_context` identifies one action instance and holds its latest known settings, state, controller, coordinates, and associated action and device. Until an event supplies a value, context fields retain their empty or `None` defaults. The SDK rejects handlers that request a context unavailable for one of their event types.
 
+### Waiting for settings
 
+By default, `await command_sender.get_settings(context)` and
+`await command_sender.get_global_settings()` send the command and return
+`None`. Use `wait_for_response=True` to receive the matching
+`DidReceiveSettings` or `DidReceiveGlobalSettings` event.
+
+```python
+@my_action.on("keyDown")
+async def handle_key_down(event_data, command_sender):
+    action_response = await command_sender.get_settings(
+        event_data.context,
+        wait_for_response=True,
+    )
+    global_response = await command_sender.get_global_settings(wait_for_response=True)
+    action_settings = action_response.payload.settings
+    global_settings = global_response.payload.settings
+```
+
+The response deadline starts after the command is sent and defaults to five
+seconds. Use `timeout` to choose a different duration in seconds. If no matching
+response arrives before the deadline, the getter raises `TimeoutError`.
+If the incoming event stream ends, pending response futures fail immediately
+and new response waits are rejected. Ending response delivery does not cancel
+an in-progress command send. If the send succeeds, the getter observes the
+response failure after sending finishes; if the send fails or is cancelled,
+that outcome propagates instead.
+
+The waiting handler can receive the response before the SDK dispatches the
+same event and updates the context cache. Read `response.payload.settings` for
+the immediate result.
 
 ### Writing Logs
 

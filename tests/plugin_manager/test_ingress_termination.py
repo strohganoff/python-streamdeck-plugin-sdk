@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import sys
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING
 
 import pytest
 from websockets.exceptions import ConnectionClosedOK
@@ -74,8 +74,6 @@ def test_ingress_termination_during_dispatch(
         handled: list[EventBase] = []
 
         class PeerListener(EventListener):
-            event_models: ClassVar[list[type[EventBase]]] = []
-
             @asynccontextmanager
             async def open(self) -> AsyncIterator[None]:
                 try:
@@ -85,10 +83,10 @@ def test_ingress_termination_during_dispatch(
                     if cleanup_fails:
                         raise cleanup_error
 
-            async def listen(self) -> AsyncGenerator[str, None]:
+            async def listen(self) -> AsyncGenerator[EventBase, None]:
                 peer_listening.set()
                 await asyncio.Event().wait()
-                yield "unreachable"
+                yield first
 
         async def receive() -> str:
             frame = next(frames, None)

@@ -2,9 +2,7 @@
 
 `EventListener` defines the interface for custom asynchronous event sources.
 `EventListenerManager` runs registered listeners concurrently and forwards
-their JSON messages through a shared stream, where the plugin runtime can
-validate and dispatch them alongside built-in events. Listener event models
-are registered separately by `PluginManager`.
+their event models through a shared stream for the plugin runtime to dispatch.
 
 A listener may raise `StopStreaming` for graceful shutdown of the merged
 stream or `FatalStreamError` for exceptional shutdown.
@@ -27,6 +25,8 @@ from typing import TYPE_CHECKING, cast
 
 from typing_extensions import sentinel
 
+from streamdeck.models.events import EventBase
+
 
 if sys.version_info < (3, 11):
     # ExceptionGroup is built in starting with Python 3.11.
@@ -34,13 +34,11 @@ if sys.version_info < (3, 11):
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, AsyncIterator, Coroutine
+    from collections.abc import AsyncGenerator, AsyncIterator, Coroutine, Sequence
     from types import TracebackType
     from typing import Any, ClassVar
 
     from typing_extensions import Self
-
-    from streamdeck.models.events import EventBase
 
 
 logger = getLogger("streamdeck.event_listener")
@@ -80,11 +78,10 @@ class EventListenerManager:
     """Coordinate event listeners and expose their output as one async stream.
 
     The manager starts each registered listener in its own asyncio task and
-    forwards yielded messages through a shared async queue. Consumers receive
-    messages from all listeners through :meth:`event_stream`, without needing
-    to know which listener produced each message. The manager also handles
-    listener failures, stream-wide stop requests, cancellation, and listener
-    cleanup. Use the manager as an async context manager to separate listener
+    forwards yielded events through a shared async queue. A single consumer
+    receives events from all listeners through :meth:`event_stream`. The manager
+    handles listener failures, stream-wide stop requests, cancellation, and
+    listener cleanup. Use the manager as an async context manager to separate listener
     lifetimes from event iteration. Instances are single-use.
     """
 
@@ -93,7 +90,7 @@ class EventListenerManager:
         self._listeners: list[EventListener] = []
         self._listener_tasks: list[asyncio.Task[BaseException | None]] = []
         self._cancellable_tasks: set[asyncio.Task[BaseException | None]] = set()
-        self._event_queue: asyncio.Queue[str | bytes | _END_OF_STREAM | FatalStreamError] = (
+        self._event_queue: asyncio.Queue[EventBase | _END_OF_STREAM | FatalStreamError] = (
             asyncio.Queue()
         )
         self._state = _LifecycleState.NEW
@@ -102,9 +99,7 @@ class EventListenerManager:
     def add_listener(self, listener: EventListener) -> None:
         """Register a listener before the manager starts.
 
-        Listeners must be registered before :meth:`start` runs. Their
-        `event_models` are registered separately by :class:`PluginManager`
-        so messages from every source can be validated on the shared path.
+        Listeners must be registered before :meth:`start` runs.
 
         Args:
             listener: The async event source to add to the merged stream.
@@ -252,11 +247,15 @@ class EventListenerManager:
                     task = cast("asyncio.Task[BaseException | None]", asyncio.current_task())
                     self._cancellable_tasks.add(task)
                     try:
-                        async for message in events:
+                        async for event in events:
                             # Iteration can suspend while another task ends ingress.
                             if cast("bool", self._terminal_enqueued):
                                 break
-                            self._event_queue.put_nowait(message)
+                            if not isinstance(event, EventBase):
+                                raise TypeError(  # noqa: TRY301
+                                    f"Event listeners must yield EventBase instances, got {type(event).__name__}"
+                                )
+                            self._event_queue.put_nowait(event)
                     except StopStreaming as error:
                         source_error = error
                         logger.debug("Event listener requested to stop streaming.")
@@ -351,20 +350,19 @@ class EventListenerManager:
         if ordinary_errors:
             raise ExceptionGroup("Event listener cleanup failed", ordinary_errors)
 
-    async def event_stream(self) -> AsyncGenerator[str | bytes, None]:
-        """Yield messages from the registered listeners until shutdown.
+    async def event_stream(self) -> AsyncGenerator[EventBase, None]:
+        """Yield events from the registered listeners to a single consumer.
 
         The caller owns the manager's lifetime, preferably through its async
         context manager. Iteration neither starts nor stops listeners.
         Normal completion of an individual listener does not end the stream.
 
         Yields:
-            The `str` or `bytes` message emitted by a registered listener.
+            The event instance emitted by a registered listener.
 
         Raises:
             RuntimeError: If the manager is not running.
             FatalStreamError: If a listener reports a fatal stream failure.
-            TypeError: If the queue contains an unexpected item.
         """
         if self._state is not _LifecycleState.RUNNING:
             raise RuntimeError("The event listener manager is not running.")
@@ -374,28 +372,25 @@ class EventListenerManager:
                 return
             if isinstance(item, FatalStreamError):
                 raise item
-            if not isinstance(item, (str, bytes)):
-                raise TypeError(f"Unexpected event queue item: {item!r}")
             yield item
 
 
 class EventListener(ABC):
     """Base class for async sources of plugin events.
 
-    Subclasses yield JSON messages as strings or bytes from :meth:`listen` and
-    declare the event models those messages may represent in `event_models`.
+    Subclasses yield :class:`EventBase` instances from :meth:`listen`.
     The :class:`EventListenerManager` runs each listener as an asyncio task and
-    merges its output with messages from other listeners. Implementations are
+    merges its output with events from other listeners. Implementations are
     long-lived event producers. Use cancellable async I/O while listening and
     manage owned resources in :meth:`open`.
     """
 
-    event_models: ClassVar[list[type[EventBase]]]
-    """Event models this listener can yield.
+    event_models: ClassVar[Sequence[type[EventBase]]] = ()
+    """Optional model declarations for handler validation at startup.
 
-    The plugin manager adds these models to its event adapter so listener
-    messages can be validated and dispatched alongside built-in events. Each
-    listener subclass should define this list.
+    Declare custom models here when handlers subscribe to their event names.
+    Built-in events are already known to the plugin manager. Declare models
+    for WebSocket decoding separately.
     """
 
     @asynccontextmanager
@@ -411,17 +406,16 @@ class EventListener(ABC):
         yield
 
     @abstractmethod
-    def listen(self) -> AsyncGenerator[str | bytes, None]:
-        """Listen for events and yield each message as it arrives.
+    def listen(self) -> AsyncGenerator[EventBase, None]:
+        """Listen for events and yield their model instances as they arrive.
 
-        This method must return an async generator yielding JSON strings or
-        bytes. It is consumed in a task managed by :class:`EventListenerManager`;
-        implementations should avoid blocking the event loop and should use
+        The :class:`EventListenerManager` consumes the async generator in a
+        task. Implementations should avoid blocking the event loop and use
         awaitable, cancellable operations for I/O. Wait for events indefinitely;
         keep mandatory resource release in :meth:`open`.
 
         Yields:
-            A JSON message that can be validated against `event_models`.
+            An event model instance to dispatch as yielded.
 
         Raises:
             StopStreaming: To request graceful termination of the entire merged stream.

@@ -162,7 +162,7 @@ def test_filtered_cli_accepts_repeated_actions_and_ignores_host_args(tmp_path: P
 
 
 @pytest.mark.parametrize("flag", ["--help", "-h"])
-def test_filtered_cli_help_exposes_only_module_options(
+def test_filtered_cli_help_exposes_only_plugin_options(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], flag: str
 ):
     """Verify configuration help exposes module options but not launcher debug options."""
@@ -174,6 +174,7 @@ def test_filtered_cli_help_exposes_only_module_options(
     assert "--action-scripts" in help_text
     assert "--event-listener" in help_text
     assert "--event-listener-modules" in help_text
+    assert "--websocket-event-models" in help_text
     assert "--debug" not in help_text
 
 

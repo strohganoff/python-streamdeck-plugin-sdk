@@ -250,11 +250,12 @@ class EventListenerManager:
                         self._end_ingress()
                         raise
                     except Exception as error:
-                        source_error = error
-                        logger.exception(
-                            "Unexpected error in listener %s. Stopping just this listener.",
-                            listener,
-                        )
+                        if not self._terminal_enqueued:
+                            source_error = error
+                            logger.exception(
+                                "Unexpected error in listener %s. Stopping just this listener.",
+                                listener,
+                            )
                         raise
                     except BaseException as error:
                         # asyncio.CancelledError inherits from BaseException, not Exception.

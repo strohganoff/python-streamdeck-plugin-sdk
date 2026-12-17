@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, ClassVar
 import pytest
 from websockets.exceptions import ConnectionClosedOK
 
-from streamdeck.event_listener import EventListener, FatalStreamError
+from streamdeck.event_listener import EventListener, EventListenerManager, FatalStreamError
 from tests.test_utils.fake_event_factories import KeyDownEventFactory
 
 
@@ -20,6 +20,8 @@ if sys.version_info < (3, 11):
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, AsyncIterator
     from unittest.mock import Mock
+
+    import pytest_mock
 
     from streamdeck.manager import PluginManager
     from streamdeck.models.events import EventBase
@@ -53,12 +55,14 @@ def test_ingress_termination_during_dispatch(
     patch_websocket_transport: Mock,
     plugin_manager: PluginManager,
     monkeypatch: pytest.MonkeyPatch,
+    mocker: pytest_mock.MockerFixture,
     fatal: bool,
     cleanup_fails: bool,
 ) -> None:
     """Finalize ingress promptly, drain or abort dispatch, and preserve cleanup errors."""
     receive_error = RuntimeError("receive failed")
     cleanup_error = RuntimeError("listener cleanup failed")
+    stop = mocker.spy(EventListenerManager, "stop")
 
     async def scenario() -> None:
         first, second = KeyDownEventFactory.batch(2)
@@ -129,7 +133,9 @@ def test_ingress_termination_during_dispatch(
         assert peer_finalized.is_set()
         assert dispatch_finished.is_set()
         assert handled == ([] if fatal else [first, second])
-        assert all(task.done() for task in plugin_manager._event_listener_manager._listener_tasks)
+        stop.assert_awaited_once()
+        listener_manager = stop.await_args.args[0]
+        assert all(task.done() for task in listener_manager._listener_tasks)
         patch_websocket_transport.__aexit__.assert_awaited_once()
 
     asyncio.run(scenario())

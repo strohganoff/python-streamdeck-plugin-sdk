@@ -13,10 +13,11 @@ by the runtime via the transport's async context manager.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
 from logging import getLogger
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from websockets.asyncio.client import connect
 from websockets.exceptions import (
@@ -114,25 +115,42 @@ class WebSocketTransport:
         exc_val: BaseException | None,
         exc_tb: TracebackType | None,
     ) -> None:
-        """Close the connection, preserving failures from the managed scope.
+        """Finish closing the connection before propagating caller cancellation.
 
         Raises:
             ExceptionGroup: If the managed scope and connection cleanup both fail.
         """
+        connection = cast("ClientConnection", self._connection)
+        close_task = asyncio.create_task(connection.close(), name="streamdeck-websocket-close")
+        primary = exc_val
+
+        while not close_task.done():
+            try:
+                # Cancelling the wait leaves the close task running.
+                await asyncio.wait({close_task})
+            except asyncio.CancelledError as cancellation:  # noqa: PERF203
+                if not isinstance(primary, asyncio.CancelledError):
+                    primary = cancellation
+
         try:
-            await self.stop()
+            close_task.result()
         except Exception as cleanup_error:
-            if exc_val is None:
+            if primary is None:
                 raise
-            if isinstance(exc_val, Exception):
+            if isinstance(primary, Exception):
                 raise ExceptionGroup(
                     "WebSocket execution and cleanup both failed",
-                    [exc_val, cleanup_error],
+                    [primary, cleanup_error],
                 ) from None
             logger.exception(
                 "WebSocket cleanup failed while preserving %s",
-                type(exc_val).__name__,
+                type(primary).__name__,
             )
+        else:
+            self._connection = None
+
+        if isinstance(primary, asyncio.CancelledError) and primary is not exc_val:
+            raise primary from exc_val
 
 
 class WebSocketEventListener(EventListener):

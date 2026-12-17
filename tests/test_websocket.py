@@ -168,36 +168,84 @@ def test_listen_logs_websocket_exception_type(
     assert record.message == message
 
 
-def test_websocket_context_groups_body_and_close_failures(port_number: int) -> None:
+def test_websocket_context_groups_body_and_close_failures(
+    monkeypatch: pytest.MonkeyPatch, port_number: int
+) -> None:
     """Propagate both ordinary errors if closing a failed scope also fails."""
 
     async def scenario() -> None:
         client = WebSocketTransport(port_number)
         primary = ValueError("body failed")
         cleanup = RuntimeError("close failed")
-        client.stop = AsyncMock(side_effect=cleanup)
+        connection = Mock(close=AsyncMock(side_effect=cleanup))
+        monkeypatch.setattr("streamdeck.websocket.connect", AsyncMock(return_value=connection))
 
         with pytest.raises(
             ExceptionGroup, match="WebSocket execution and cleanup both failed"
         ) as caught:
-            await client.__aexit__(type(primary), primary, None)
+            async with client:
+                raise primary
 
         assert caught.value.exceptions == (primary, cleanup)
-        client.stop.assert_awaited_once()
+        connection.close.assert_awaited_once()
 
     asyncio.run(scenario())
 
 
-def test_websocket_context_propagates_new_cleanup_cancellation(port_number: int) -> None:
+def test_websocket_context_propagates_new_cleanup_cancellation(
+    monkeypatch: pytest.MonkeyPatch, port_number: int
+) -> None:
     """Do not suppress cancellation raised by cleanup during a failing scope."""
 
     async def scenario() -> None:
         client = WebSocketTransport(port_number)
         primary = ValueError("body failed")
-        client.stop = AsyncMock(side_effect=asyncio.CancelledError("close cancelled"))
+        close_error = asyncio.CancelledError("close cancelled")
+        connection = Mock(close=AsyncMock(side_effect=close_error))
+        monkeypatch.setattr("streamdeck.websocket.connect", AsyncMock(return_value=connection))
 
-        with pytest.raises(asyncio.CancelledError, match="close cancelled"):
-            await client.__aexit__(type(primary), primary, None)
+        with pytest.raises(asyncio.CancelledError):
+            async with client:
+                raise primary
+
+    asyncio.run(scenario())
+
+
+def test_websocket_context_joins_close_after_repeated_cancellation(
+    monkeypatch: pytest.MonkeyPatch, port_number: int
+) -> None:
+    """Finish the single connection close before propagating caller cancellation."""
+
+    async def scenario() -> None:
+        close_started = asyncio.Event()
+        finish_close = asyncio.Event()
+
+        async def close() -> None:
+            close_started.set()
+            await finish_close.wait()
+
+        connection = Mock(close=AsyncMock(side_effect=close))
+        monkeypatch.setattr("streamdeck.websocket.connect", AsyncMock(return_value=connection))
+        client = WebSocketTransport(port_number)
+
+        async def run_transport() -> None:
+            with pytest.raises(asyncio.CancelledError, match="first cancellation"):
+                async with client:
+                    pass
+
+        task = asyncio.create_task(run_transport())
+        try:
+            await asyncio.wait_for(close_started.wait(), timeout=1)
+            for message in ("first cancellation", "second cancellation"):
+                task.cancel(message)
+                await asyncio.sleep(0)
+                assert not task.done()
+        finally:
+            finish_close.set()
+
+        await asyncio.wait_for(task, timeout=1)
+        connection.close.assert_awaited_once()
+        assert client._connection is None
 
     asyncio.run(scenario())
 

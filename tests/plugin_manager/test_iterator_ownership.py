@@ -24,7 +24,6 @@ if TYPE_CHECKING:
 
 
 def test_closing_validated_stream_closes_raw_iterator(
-    patch_event_listener_manager: Mock,
     plugin_manager: PluginManager,
 ) -> None:
     """Close the nested generator immediately, even if another reference exists."""
@@ -41,14 +40,12 @@ def test_closing_validated_stream_closes_raw_iterator(
                 closed.set()
 
         raw_stream = messages()
-        patch_event_listener_manager.event_stream.return_value = raw_stream
 
-        async with aclosing(plugin_manager._stream_event_data()) as events:
+        async with aclosing(plugin_manager._stream_event_data(raw_stream)) as events:
             assert await anext(events) == event
             assert not closed.is_set()
 
         assert closed.is_set()
-        patch_event_listener_manager.stop.assert_not_awaited()
 
     asyncio.run(scenario())
 

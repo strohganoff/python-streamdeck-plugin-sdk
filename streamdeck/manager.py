@@ -65,7 +65,7 @@ class PluginManager:
         self._registration_uuid = plugin_registration_uuid
         self._register_event = register_event
         self._handlers_registry = HandlersRegistry()
-        self._event_listener_manager = EventListenerManager()
+        self._configured_listeners: list[EventListener] = []
         self._event_adapter = EventAdapter()
         self._injectable_handler_param_store = InjectableHandlerParamStore()
 
@@ -120,7 +120,7 @@ class PluginManager:
         Args:
             listener (EventListener): The event listener to register.
         """
-        self._event_listener_manager.add_listener(listener)
+        self._configured_listeners.append(listener)
 
         for event_model in listener.event_models:
             self._event_adapter.add_model(event_model)
@@ -142,15 +142,20 @@ class PluginManager:
         """
         self._injectable_handler_param_store.register(name, resolver, scope=scope)
 
-    async def _stream_event_data(self) -> AsyncGenerator[EventBase, None]:
+    async def _stream_event_data(
+        self, messages: AsyncGenerator[str | bytes, None]
+    ) -> AsyncGenerator[EventBase, None]:
         """Stream event data from the event listeners.
 
         Validate and model the incoming event data before yielding it.
 
+        Args:
+            messages: Raw event stream owned and closed by this generator.
+
         Yields:
             EventBase: The event data received from the event listeners.
         """
-        async with aclosing(self._event_listener_manager.event_stream()) as messages:
+        async with aclosing(messages):
             async for message in messages:
                 try:
                     data: EventBase = self._event_adapter.validate_json(message)
@@ -211,12 +216,15 @@ class PluginManager:
 
         async with transport, request_broker:
             await command_sender.send_action_registration(register_event=self._register_event)
-            self.register_event_listener(WebSocketEventListener(transport))
+            listener_manager = EventListenerManager()
+            for listener in self._configured_listeners:
+                listener_manager.add_listener(listener)
+            listener_manager.add_listener(WebSocketEventListener(transport))
 
-            async with self._event_listener_manager:
+            async with listener_manager:
                 await EventStreamProcessor(
                     request_broker=request_broker,
                     dispatch=self._dispatch_event,
-                ).run(self._stream_event_data())
+                ).run(self._stream_event_data(listener_manager.event_stream()))
 
         logger.info("PluginManager has stopped processing events.")

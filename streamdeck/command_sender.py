@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 from logging import getLogger
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING
 
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable
     from typing import Literal
 
     from pydantic import JsonValue
 
+    from streamdeck.request_broker import RequestBroker
     from streamdeck.types import (
         ActionIdStr,
         ActionInstanceIdStr,
@@ -24,29 +24,21 @@ if TYPE_CHECKING:
 logger = getLogger("streamdeck.command_sender")
 
 
-class AsyncEventSender(Protocol):
-    """Narrow async capability required by the command sender."""
-
-    def send_event(self, data: dict[str, JsonValue]) -> Awaitable[None]:
-        """Send a JSON-compatible command through the active connection."""
-        ...
-
-
 class StreamDeckCommandSender:
-    """Class for sending command event messages to the Stream Deck software through a WebSocket client."""
+    """Build Stream Deck command messages and send them through the request broker."""
 
-    def __init__(self, client: AsyncEventSender, plugin_registration_uuid: str):
+    def __init__(self, request_broker: RequestBroker, plugin_registration_uuid: str):
         """Initialize the command sender for a registered plugin.
 
         Args:
-            client: Async sender for outbound commands.
+            request_broker: Broker used to send commands.
             plugin_registration_uuid: Registration ID supplied by Stream Deck.
         """
-        self._client = client
+        self._request_broker = request_broker
         self._plugin_registration_uuid = plugin_registration_uuid
 
     async def _send_event(self, event: EventNameStr, **kwargs: JsonValue) -> None:
-        await self._client.send_event(
+        await self._request_broker.send_event(
             {
                 "event": event,
                 **kwargs,

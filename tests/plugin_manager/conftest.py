@@ -14,9 +14,9 @@ from streamdeck.websocket import WebSocketTransport
 from tests.test_utils.fake_event_factories import KeyDownEventFactory
 
 
-async def _empty_event_stream() -> AsyncGenerator[str, None]:
+async def _empty_event_stream() -> AsyncGenerator[events.EventBase, None]:
     if False:
-        yield ""
+        yield KeyDownEventFactory.build()
 
 
 if TYPE_CHECKING:
@@ -100,8 +100,7 @@ def mock_command_sender(mocker: pytest_mock.MockerFixture) -> Mock:
 def patch_event_listener_manager(monkeypatch: pytest.MonkeyPatch) -> Mock:
     """Fixture that uses pytest's MonkeyPatch to mock EventListenerManager for the PluginManager run method.
 
-    The mocked EventListenerManager can be given fake event messages to yield when event_stream() is called:
-      ```patch_event_listener_manager.event_stream.return_value = [fake_event_json1, fake_event_json2, ...]```
+    Set the mocked event_stream() return value to an async generator of event models.
 
     Args:
         monkeypatch: pytest's monkeypatch fixture.
@@ -133,14 +132,13 @@ def mock_event_listener_manager_with_fake_events(
     Returns:
         tuple: Mocked instance of EventListenerManager, and a list of fake event messages.
     """
-    # Convert the fake event messages to JSON strings for the listener manager to yield.
     fake_event_messages: list[events.EventBase] = [
         KeyDownEventFactory.build(action="my-fake-action-uuid"),
     ]
 
-    async def event_stream() -> AsyncGenerator[str, None]:
+    async def event_stream() -> AsyncGenerator[events.EventBase, None]:
         for event in fake_event_messages:
-            yield event.model_dump_json()
+            yield event
 
     patch_event_listener_manager.event_stream.return_value = event_stream()
 

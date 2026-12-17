@@ -3,11 +3,8 @@
 from __future__ import annotations
 
 import inspect
-from contextlib import aclosing
 from logging import getLogger
 from typing import TYPE_CHECKING
-
-from pydantic import ValidationError
 
 from streamdeck.command_sender import StreamDeckCommandSender
 from streamdeck.event_handlers.actions import Action, ActionBase
@@ -16,6 +13,7 @@ from streamdeck.event_handlers.registry import HandlersRegistry
 from streamdeck.event_handlers.scopes import ScopeName, scope_for_event
 from streamdeck.event_listener import EventListener, EventListenerManager
 from streamdeck.event_stream_processor import EventStreamProcessor
+from streamdeck.models.events import DEFAULT_EVENT_MODELS
 from streamdeck.models.events.adapter import EventAdapter
 from streamdeck.models.events.common import ActionInstanceEventMixin
 from streamdeck.request_broker import RequestBroker
@@ -24,7 +22,6 @@ from streamdeck.websocket import WebSocketEventListener, WebSocketTransport
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator
     from typing import Literal
 
     from streamdeck.event_handlers.injectables import InjectableResolver
@@ -67,7 +64,15 @@ class PluginManager:
         self._handlers_registry = HandlersRegistry()
         self._configured_listeners: list[EventListener] = []
         self._event_adapter = EventAdapter()
+        self._dispatchable_event_models: dict[str, set[type[EventBase]]] = {}
+        for model in DEFAULT_EVENT_MODELS:
+            self._register_dispatchable_event_model(model)
         self._injectable_handler_param_store = InjectableHandlerParamStore()
+
+    def _register_dispatchable_event_model(self, model: type[EventBase]) -> None:
+        """Make each of the model's event names available to handler validation."""
+        for event_name in model.get_model_event_names():
+            self._dispatchable_event_models.setdefault(event_name, set()).add(model)
 
     def _ensure_catalog_has_valid_events(self, action: SupportsEventHandlers) -> None:
         """Ensure that the event handler catalog's registered events are valid.
@@ -76,7 +81,7 @@ class PluginManager:
             action (Action): The action to validate.
         """
         for event_name in action.get_registered_event_names():
-            if not self._event_adapter.event_name_exists(event_name):
+            if event_name not in self._dispatchable_event_models:
                 msg = f"Invalid event received: {event_name}"
                 logger.error(msg)
                 raise KeyError(msg)
@@ -105,8 +110,7 @@ class PluginManager:
         """Ensure handlers can bind and resolve their injectables for every subscribed event."""
         for event_name, handler in self._handlers_registry.iter_event_handler_bindings():
             event_scopes = (
-                scope_for_event(model)
-                for model in self._event_adapter.models_for_event_name(event_name)
+                scope_for_event(model) for model in self._dispatchable_event_models[event_name]
             )
             self._injectable_handler_param_store.validate_handler_signature(
                 handler,
@@ -115,15 +119,22 @@ class PluginManager:
             )
 
     def register_event_listener(self, listener: EventListener) -> None:
-        """Register an event listener with the PluginManager, and add its event models to the event adapter.
+        """Register a listener and make its declared models available to handler validation.
 
         Args:
             listener (EventListener): The event listener to register.
         """
+        for event_model in listener.event_models:
+            self._register_dispatchable_event_model(event_model)
         self._configured_listeners.append(listener)
 
-        for event_model in listener.event_models:
-            self._event_adapter.add_model(event_model)
+    def register_websocket_event_model(self, model: type[EventBase]) -> None:
+        """Enable WebSocket decoding and handler validation for a custom event model.
+
+        Call during configuration, before registering actions that handle this event.
+        """
+        self._event_adapter.add_model(model)
+        self._register_dispatchable_event_model(model)
 
     def register_injectable_handler_param(
         self,
@@ -142,42 +153,13 @@ class PluginManager:
         """
         self._injectable_handler_param_store.register(name, resolver, scope=scope)
 
-    async def _stream_event_data(
-        self, messages: AsyncGenerator[str | bytes, None]
-    ) -> AsyncGenerator[EventBase, None]:
-        """Stream event data from the event listeners.
-
-        Validate and model the incoming event data before yielding it.
-
-        Args:
-            messages: Raw event stream owned and closed by this generator.
-
-        Yields:
-            EventBase: The event data received from the event listeners.
-        """
-        async with aclosing(messages):
-            async for message in messages:
-                try:
-                    data: EventBase = self._event_adapter.validate_json(message)
-                except ValidationError:
-                    logger.exception("Error modeling event data.")
-                    continue
-
-                logger.debug("Event received: %s", data.event)
-
-                # TODO: is this necessary? Or would this be covered by the event adapter validation?
-                if not self._event_adapter.event_name_exists(data.event):
-                    logger.error("Invalid event received: %s", data.event)
-                    continue
-
-                yield data
-
     async def _dispatch_event(self, event: EventBase) -> None:
         """Dispatch an event to the appropriate action handlers.
 
         Args:
             event (EventBase): The event data model for the event to dispatch.
         """
+        logger.debug("Event received: %s", event.event)
         # If the event is action-specific, we'll pass the action's uuid to the handler to ensure only the correct action is triggered.
         event_action_uuid = event.action if isinstance(event, ActionInstanceEventMixin) else None
         for event_handler in self._handlers_registry.get_event_handlers(
@@ -219,12 +201,12 @@ class PluginManager:
             listener_manager = EventListenerManager()
             for listener in self._configured_listeners:
                 listener_manager.add_listener(listener)
-            listener_manager.add_listener(WebSocketEventListener(transport))
+            listener_manager.add_listener(WebSocketEventListener(transport, self._event_adapter))
 
             async with listener_manager:
                 await EventStreamProcessor(
                     request_broker=request_broker,
                     dispatch=self._dispatch_event,
-                ).run(self._stream_event_data(listener_manager.event_stream()))
+                ).run(listener_manager.event_stream())
 
         logger.info("PluginManager has stopped processing events.")

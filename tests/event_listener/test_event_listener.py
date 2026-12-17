@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import sys
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING, ClassVar, cast
+from typing import TYPE_CHECKING, cast
 from unittest.mock import AsyncMock
 
 import pytest
@@ -17,6 +17,7 @@ from streamdeck.event_listener import (
     StopStreaming,
 )
 from streamdeck.models.events import ApplicationDidLaunch, EventBase
+from streamdeck.models.events.application import ApplicationPayload
 
 
 if sys.version_info < (3, 11):
@@ -28,18 +29,22 @@ if TYPE_CHECKING:
     from typing import Any
 
 
+def _launch_event(application: str) -> ApplicationDidLaunch:
+    return ApplicationDidLaunch(
+        event="applicationDidLaunch", payload=ApplicationPayload(application=application)
+    )
+
+
 class ListListener(EventListener):
     """A listener that yields a fixed sequence of test messages."""
 
-    event_models: ClassVar[list[type[EventBase]]] = [ApplicationDidLaunch]
-
-    def __init__(self, events: list[str], *, delay: float = 0) -> None:
+    def __init__(self, events: list[EventBase], *, delay: float = 0) -> None:
         """Configure the messages to yield and the optional delay between yields."""
         self.events = events
         self.delay = delay
         self.stopped = False
 
-    async def listen(self) -> AsyncGenerator[str, None]:
+    async def listen(self) -> AsyncGenerator[EventBase, None]:
         """Yield the configured messages, optionally delaying each one."""
         for event in self.events:
             if self.delay:
@@ -62,10 +67,10 @@ class ListListener(EventListener):
 class StopListener(ListListener):
     """A listener that immediately requests merged-stream shutdown."""
 
-    async def listen(self) -> AsyncGenerator[str, None]:
+    async def listen(self) -> AsyncGenerator[EventBase, None]:
         """Request termination of the merged event stream."""
         raise StopStreaming
-        yield "unreachable"
+        yield _launch_event("unreachable")
 
 
 def test_multiple_listeners_merge_and_cleanup() -> None:
@@ -73,17 +78,18 @@ def test_multiple_listeners_merge_and_cleanup() -> None:
 
     async def scenario() -> None:
         manager = EventListenerManager()
-        first = ListListener(["a", "b"])
-        second = ListListener(["c", "d"], delay=0.001)
+        first = ListListener([_launch_event("a"), _launch_event("b")])
+        second = ListListener([_launch_event("c"), _launch_event("d")], delay=0.001)
         manager.add_listener(first)
         manager.add_listener(second)
-        events: list[str] = []
+        applications: list[str] = []
         async with manager:
             async for event in manager.event_stream():
-                events.append(event)
-                if len(events) == 4:
+                assert isinstance(event, ApplicationDidLaunch)
+                applications.append(event.payload.application)
+                if len(applications) == 4:
                     break
-        assert set(events) == {"a", "b", "c", "d"}
+        assert sorted(applications) == ["a", "b", "c", "d"]
         assert first.stopped
         assert second.stopped
 
@@ -126,15 +132,15 @@ def test_terminal_signal_ends_ingress_before_manager_exit(suppress_cancellation:
         finish_cleanup = asyncio.Event()
 
         class PeerListener(ListListener):
-            async def listen(self) -> AsyncGenerator[str, None]:
-                yield "before"
+            async def listen(self) -> AsyncGenerator[EventBase, None]:
+                yield _launch_event("before")
                 listening.set()
                 try:
                     await asyncio.Event().wait()
                 except asyncio.CancelledError:
                     if not suppress_cancellation:
                         raise
-                    yield "after"
+                    yield _launch_event("after")
                 pytest.fail("Consumption continued after ingress ended")
 
             async def finalize(self) -> None:
@@ -143,10 +149,10 @@ def test_terminal_signal_ends_ingress_before_manager_exit(suppress_cancellation:
                 await super().finalize()
 
         class ReporterListener(ListListener):
-            async def listen(self) -> AsyncGenerator[str, None]:
+            async def listen(self) -> AsyncGenerator[EventBase, None]:
                 await listening.wait()
                 raise StopStreaming
-                yield "unreachable"
+                yield _launch_event("unreachable")
 
             async def finalize(self) -> None:
                 reporter_finalizing.set()
@@ -162,7 +168,9 @@ def test_terminal_signal_ends_ingress_before_manager_exit(suppress_cancellation:
                 await asyncio.wait_for(peer_finalizing.wait(), timeout=1)
                 await asyncio.wait_for(reporter_finalizing.wait(), timeout=1)
                 # Ingress can end before the consumer starts iterating.
-                assert [event async for event in manager.event_stream()] == ["before"]
+                assert [event async for event in manager.event_stream()] == [
+                    _launch_event("before")
+                ]
                 assert manager._event_queue.empty()
 
                 shutdown = asyncio.create_task(manager.stop())
@@ -280,7 +288,8 @@ def test_event_stream_groups_multiple_listener_cleanup_errors() -> None:
 
 
 def test_event_stream_error_is_grouped_when_cleanup_fails() -> None:
-    """Verify an invalid queue item and cleanup failures are both preserved."""
+    """Verify consumer and listener cleanup failures are both preserved."""
+    consumer_error = RuntimeError("consumer failed")
 
     class FailingStopListener(ListListener):
         async def finalize(self) -> None:
@@ -290,13 +299,12 @@ def test_event_stream_error_is_grouped_when_cleanup_fails() -> None:
         manager = EventListenerManager()
         manager.add_listener(FailingStopListener([]))
         manager.add_listener(FailingStopListener([]))
+        manager.add_listener(ListListener([_launch_event("first")]))
 
         async def consume() -> None:
             async with manager:
-                await asyncio.sleep(0)
-                manager._event_queue.put_nowait(cast("str", 123))
                 async for _ in manager.event_stream():
-                    pass
+                    raise consumer_error
 
         with pytest.raises(
             ExceptionGroup, match="Event listener execution and cleanup both failed"
@@ -304,8 +312,7 @@ def test_event_stream_error_is_grouped_when_cleanup_fails() -> None:
             await consume()
 
         primary, cleanup = caught.value.exceptions
-        assert isinstance(primary, TypeError)
-        assert "Unexpected event queue item" in str(primary)
+        assert primary is consumer_error
         assert isinstance(cleanup, ExceptionGroup)
         assert [str(error) for error in cleanup.exceptions] == ["cleanup failed", "cleanup failed"]
 
@@ -341,11 +348,11 @@ def test_normal_completion_does_not_end_stream_and_stop_wakes_waiter() -> None:
 
     async def scenario() -> None:
         manager = EventListenerManager()
-        listener = ListListener(["once"])
+        listener = ListListener([_launch_event("once")])
         manager.add_listener(listener)
         await manager.start()
         stream = manager.event_stream()
-        assert await anext(stream) == "once"
+        assert await anext(stream) == _launch_event("once")
         pending = asyncio.create_task(anext(stream))
         try:
             await asyncio.wait_for(asyncio.shield(pending), timeout=0.01)
@@ -362,26 +369,34 @@ def test_normal_completion_does_not_end_stream_and_stop_wakes_waiter() -> None:
     asyncio.run(scenario())
 
 
-def test_listener_failure_isolated_and_logged() -> None:
+@pytest.mark.parametrize("invalid_yield", [False, True])
+def test_listener_failure_isolated_and_logged(
+    caplog: pytest.LogCaptureFixture, invalid_yield: bool
+) -> None:
     """Verify a failing listener does not prevent another listener from yielding."""
 
     class FailingListener(ListListener):
-        async def listen(self) -> AsyncGenerator[str, None]:
-            raise ValueError("broken")
-            yield "unreachable"
+        async def listen(self) -> AsyncGenerator[EventBase, None]:
+            if not invalid_yield:
+                raise ValueError("broken")
+            yield cast("EventBase", '{"event": "applicationDidLaunch"}')
+            pytest.fail("Consumption continued after an invalid yield")
 
     async def scenario() -> None:
         manager = EventListenerManager()
         manager.add_listener(FailingListener([]))
-        survivor = ListListener(["survived"])
+        survivor = ListListener([_launch_event("survived")])
         manager.add_listener(survivor)
         async with manager:
             stream = manager.event_stream()
-            assert await anext(stream) == "survived"
+            assert await anext(stream) == _launch_event("survived")
             await stream.aclose()
         assert survivor.stopped
 
     asyncio.run(scenario())
+    (record,) = [r for r in caplog.records if "Stopping just this listener" in r.message]
+    assert record.exc_info is not None
+    assert isinstance(record.exc_info[1], TypeError if invalid_yield else ValueError)
 
 
 def test_event_stream_requires_explicit_startup() -> None:
@@ -389,7 +404,7 @@ def test_event_stream_requires_explicit_startup() -> None:
 
     async def scenario() -> None:
         manager = EventListenerManager()
-        listener = ListListener(["first"])
+        listener = ListListener([_launch_event("first")])
         manager.add_listener(listener)
 
         with pytest.raises(RuntimeError, match="is not running"):
@@ -399,7 +414,7 @@ def test_event_stream_requires_explicit_startup() -> None:
 
         async with manager:
             stream = manager.event_stream()
-            assert await anext(stream) == "first"
+            assert await anext(stream) == _launch_event("first")
             await stream.aclose()
         assert listener.stopped
 
@@ -411,12 +426,12 @@ def test_explicit_lifecycle_owns_listener_tasks() -> None:
 
     async def scenario() -> None:
         manager = EventListenerManager()
-        listener = ListListener(["first", "second"], delay=0.001)
+        listener = ListListener([_launch_event("first"), _launch_event("second")], delay=0.001)
         manager.add_listener(listener)
         async with manager as active:
             assert active is manager
             stream = manager.event_stream()
-            assert await anext(stream) == "first"
+            assert await anext(stream) == _launch_event("first")
             await stream.aclose()
             assert not listener.stopped
         assert listener.stopped
@@ -583,10 +598,10 @@ def test_cancelled_stop_joins_finalization_without_retry() -> None:
         finish = asyncio.Event()
 
         class BlockingListener(ListListener):
-            async def listen(self) -> AsyncGenerator[str, None]:
+            async def listen(self) -> AsyncGenerator[EventBase, None]:
                 listening.set()
                 await asyncio.Event().wait()
-                yield "unreachable"
+                yield _launch_event("unreachable")
 
         listener = BlockingListener([])
 
@@ -746,9 +761,9 @@ def test_failed_listener_is_not_stopped_again_at_shutdown() -> None:
     """Successful failure cleanup is not repeated at manager shutdown."""
 
     class FailingListener(ListListener):
-        async def listen(self) -> AsyncGenerator[str, None]:
+        async def listen(self) -> AsyncGenerator[EventBase, None]:
             raise ValueError("broken")
-            yield "unreachable"
+            yield _launch_event("unreachable")
 
     async def scenario() -> None:
         manager = EventListenerManager()
@@ -768,9 +783,9 @@ def test_failure_cleanup_is_not_interrupted_by_manager_shutdown() -> None:
     """An isolated source failure finalizes once even during global shutdown."""
 
     class FailingListener(ListListener):
-        async def listen(self) -> AsyncGenerator[str, None]:
+        async def listen(self) -> AsyncGenerator[EventBase, None]:
             raise ValueError("broken")
-            yield "unreachable"
+            yield _launch_event("unreachable")
 
     async def scenario() -> None:
         manager = EventListenerManager()
@@ -846,15 +861,15 @@ def test_shutdown_waits_for_acquisition_without_starting_consumption(
                 finally:
                     released.set()
 
-            async def listen(self) -> AsyncGenerator[str, None]:
+            async def listen(self) -> AsyncGenerator[EventBase, None]:
                 pytest.fail("Consumption started after shutdown")
-                yield "unreachable"
+                yield _launch_event("unreachable")
 
         class ReporterListener(ListListener):
-            async def listen(self) -> AsyncGenerator[str, None]:
+            async def listen(self) -> AsyncGenerator[EventBase, None]:
                 await opening.wait()
                 raise StopStreaming
-                yield "unreachable"
+                yield _launch_event("unreachable")
 
         manager.add_listener(OpeningListener([]))
         if terminal_signal:
@@ -887,11 +902,11 @@ def test_iterator_closes_before_resource_context() -> None:
         calls: list[str] = []
 
         class OwnedListener(ListListener):
-            async def listen(self) -> AsyncGenerator[str, None]:
+            async def listen(self) -> AsyncGenerator[EventBase, None]:
                 try:
                     listening.set()
                     await asyncio.Event().wait()
-                    yield "unreachable"
+                    yield _launch_event("unreachable")
                 finally:
                     calls.append("iterator")
 
@@ -929,14 +944,14 @@ def test_nested_finalization_failures_are_chained(
         resource_error = resource_error_type("resource cleanup failed")
 
         class FailingListener(ListListener):
-            async def listen(self) -> AsyncGenerator[str, None]:
+            async def listen(self) -> AsyncGenerator[EventBase, None]:
                 try:
                     listening.set()
                     try:
                         await asyncio.Event().wait()
                     except asyncio.CancelledError:
                         # Suspend at a yield so the failure occurs during explicit aclose().
-                        yield "after cancellation"
+                        yield _launch_event("after cancellation")
                 finally:
                     calls.append("iterator")
                     raise iterator_error
@@ -973,9 +988,9 @@ def test_source_and_finalization_failures_are_preserved(
     cleanup_error = RuntimeError("resource cleanup failed")
 
     class FailingListener(ListListener):
-        async def listen(self) -> AsyncGenerator[str, None]:
+        async def listen(self) -> AsyncGenerator[EventBase, None]:
             raise source_error
-            yield "unreachable"
+            yield _launch_event("unreachable")
 
         async def finalize(self) -> None:
             raise cleanup_error
@@ -983,10 +998,10 @@ def test_source_and_finalization_failures_are_preserved(
     async def scenario() -> None:
         manager = EventListenerManager()
         manager.add_listener(FailingListener([]))
-        manager.add_listener(ListListener(["healthy"]))
+        manager.add_listener(ListListener([_launch_event("healthy")]))
         await manager.start()
         stream = manager.event_stream()
-        assert await asyncio.wait_for(anext(stream), timeout=1) == "healthy"
+        assert await asyncio.wait_for(anext(stream), timeout=1) == _launch_event("healthy")
         await stream.aclose()
         # The finalization failure is logged before shutdown collects task results.
         assert await asyncio.wait_for(manager._listener_tasks[0], timeout=1) is cleanup_error
@@ -1022,17 +1037,17 @@ def test_generator_factory_failure_is_isolated() -> None:
     """A synchronous factory returning an async generator may fail at creation."""
 
     class FailingFactoryListener(ListListener):
-        def listen(self) -> AsyncGenerator[str, None]:
+        def listen(self) -> AsyncGenerator[EventBase, None]:
             raise RuntimeError("generator construction failed")
 
     async def scenario() -> None:
         manager = EventListenerManager()
         listener = FailingFactoryListener([])
         manager.add_listener(listener)
-        manager.add_listener(ListListener(["healthy"]))
+        manager.add_listener(ListListener([_launch_event("healthy")]))
         async with manager:
             stream = manager.event_stream()
-            assert await asyncio.wait_for(anext(stream), timeout=1) == "healthy"
+            assert await asyncio.wait_for(anext(stream), timeout=1) == _launch_event("healthy")
             await stream.aclose()
         assert listener.stopped
 
@@ -1048,17 +1063,17 @@ def test_acquisition_failure_is_isolated() -> None:
             raise RuntimeError("open failed")
             yield
 
-        async def listen(self) -> AsyncGenerator[str, None]:
+        async def listen(self) -> AsyncGenerator[EventBase, None]:
             pytest.fail("Consumption started after acquisition failed")
-            yield "unreachable"
+            yield _launch_event("unreachable")
 
     async def scenario() -> None:
         manager = EventListenerManager()
         manager.add_listener(FailingOpenListener([]))
-        manager.add_listener(ListListener(["healthy"]))
+        manager.add_listener(ListListener([_launch_event("healthy")]))
         async with manager:
             stream = manager.event_stream()
-            assert await asyncio.wait_for(anext(stream), timeout=1) == "healthy"
+            assert await asyncio.wait_for(anext(stream), timeout=1) == _launch_event("healthy")
             await stream.aclose()
 
     asyncio.run(scenario())
@@ -1073,15 +1088,15 @@ def test_fatal_listener_failure_terminates_merged_stream() -> None:
         listening = asyncio.Event()
 
         class PeerListener(ListListener):
-            async def listen(self) -> AsyncGenerator[str, None]:
+            async def listen(self) -> AsyncGenerator[EventBase, None]:
                 listening.set()
                 await asyncio.Event().wait()
-                yield "unreachable"
+                yield _launch_event("unreachable")
 
         class FailingListener(ListListener):
-            async def listen(self) -> AsyncGenerator[str, None]:
+            async def listen(self) -> AsyncGenerator[EventBase, None]:
                 await listening.wait()
-                yield "first"
+                yield _launch_event("first")
                 raise error
 
         failing = FailingListener([])
@@ -1091,7 +1106,7 @@ def test_fatal_listener_failure_terminates_merged_stream() -> None:
 
         async with manager:
             stream = manager.event_stream()
-            assert await asyncio.wait_for(anext(stream), timeout=1) == "first"
+            assert await asyncio.wait_for(anext(stream), timeout=1) == _launch_event("first")
             with pytest.raises(FatalStreamError) as caught:
                 await asyncio.wait_for(anext(stream), timeout=1)
             assert caught.value is error
@@ -1114,10 +1129,10 @@ def test_fatal_listener_startup_failure_ends_ingress(failure_stage: str) -> None
         listening = asyncio.Event()
 
         class PeerListener(ListListener):
-            async def listen(self) -> AsyncGenerator[str, None]:
+            async def listen(self) -> AsyncGenerator[EventBase, None]:
                 listening.set()
                 await asyncio.Event().wait()
-                yield "unreachable"
+                yield _launch_event("unreachable")
 
         class FailingListener(ListListener):
             @asynccontextmanager
@@ -1128,7 +1143,7 @@ def test_fatal_listener_startup_failure_ends_ingress(failure_stage: str) -> None
                         raise error
                     yield
 
-            def listen(self) -> AsyncGenerator[str, None]:
+            def listen(self) -> AsyncGenerator[EventBase, None]:
                 raise error
 
         peer = PeerListener([])
@@ -1153,9 +1168,9 @@ def test_fatal_listener_failure_groups_with_cleanup_failure() -> None:
     cleanup_error = RuntimeError("Cleanup failed")
 
     class FailingListener(ListListener):
-        async def listen(self) -> AsyncGenerator[str, None]:
+        async def listen(self) -> AsyncGenerator[EventBase, None]:
             raise error
-            yield "unreachable"
+            yield _launch_event("unreachable")
 
         async def finalize(self) -> None:
             raise cleanup_error
@@ -1190,15 +1205,15 @@ def test_terminal_signal_prevents_later_queue_items(first_is_fatal: bool) -> Non
         listening = asyncio.Event()
 
         class FirstListener(ListListener):
-            async def listen(self) -> AsyncGenerator[str, None]:
+            async def listen(self) -> AsyncGenerator[EventBase, None]:
                 await listening.wait()
-                yield "before"
+                yield _launch_event("before")
                 if first_is_fatal:
                     raise first_error
                 raise StopStreaming
 
         class LateListener(ListListener):
-            async def listen(self) -> AsyncGenerator[str, None]:
+            async def listen(self) -> AsyncGenerator[EventBase, None]:
                 listening.set()
                 try:
                     await asyncio.Event().wait()
@@ -1207,7 +1222,7 @@ def test_terminal_signal_prevents_later_queue_items(first_is_fatal: bool) -> Non
                     if first_is_fatal:
                         raise StopStreaming from None
                     raise FatalStreamError("later fatal failure") from None
-                yield "unreachable"
+                yield _launch_event("unreachable")
 
         manager.add_listener(LateListener([]))
         manager.add_listener(FirstListener([]))
@@ -1217,7 +1232,7 @@ def test_terminal_signal_prevents_later_queue_items(first_is_fatal: bool) -> Non
             first_task = manager._listener_tasks[1]
             await asyncio.wait_for(first_task, timeout=1)
             stream = manager.event_stream()
-            assert await asyncio.wait_for(anext(stream), timeout=1) == "before"
+            assert await asyncio.wait_for(anext(stream), timeout=1) == _launch_event("before")
             if first_is_fatal:
                 with pytest.raises(FatalStreamError) as caught:
                     await asyncio.wait_for(anext(stream), timeout=1)

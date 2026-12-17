@@ -265,9 +265,11 @@ There are also development options for locating action and listener modules. The
     streamdeck --event-listener myplugin.listener_a --event-listener myplugin.listener_b
     ```
 
-    These modules replace the TOML `event_listener_modules` list and are scanned for listener and event classes. Omitting the option preserves TOML listeners. The manager registers event models declared by each discovered listener's `event_models` attribute.
+    These modules replace the TOML `event_listener_modules` list. Omitting the option preserves TOML listeners. The manager uses each listener's optional `event_models` declaration to validate subscriptions and injectable scopes at startup.
 
-The plugin settings model's CLI source registers only action and listener module options, ignoring host arguments already checked by the launch parser. Environment variables, dotenv files, secrets, and constructor field values do not supply plugin settings.
+- WebSocket Event Models. Pass importable event classes with repeated `--websocket-event-models` options. This replaces the TOML `websocket_event_models` list. See [Registering Custom WebSocket Events](#registering-custom-websocket-events).
+
+The plugin settings model's CLI source accepts action modules, listener modules, and WebSocket event models. It ignores host arguments already checked by the launch parser. Environment variables, dotenv files, secrets, and constructor field values do not supply plugin settings.
 
 Module discovery reads module namespace values in definition/import order, including imported objects. It skips names starting with `__` and does not deduplicate objects. Discovery results are cached per configuration instance; listener and event-model discovery share one cached collection. Changes to module contents or configured module lists after discovery do not refresh those results; create a new configuration instance to rediscover them.
 
@@ -401,15 +403,14 @@ The SDK allows you to create custom event listeners and events by extending the 
 
 To create a custom event listener:
 
-1. Create new event model that inherits from `EventBase[Literal["eventName"]]`.
+1. Create an event model that inherits from `EventBase[Literal["eventName"]]`, or use a built-in model.
 2. Create a new class that inherits from `EventListener`.
-    a. Implement the required `listen()` async generator. It should wait for events indefinitely and yield JSON matching the new event model. Override `open()` only if the listener owns resources.
-    b. List the new event classes in the `event_models` class variable of the new `EventListener` class.
+   - Implement `listen()` as an async generator that waits for events and yields model instances. Override `open()` if the listener owns resources.
+   - Use the optional `event_models` class variable to declare custom models for handlers that subscribe to their event names. Startup uses these models to validate subscriptions and injectable scopes. Built-in models are already available to startup validation.
 3. Configure your plugin in its `pyproject.toml` file to use your custom listener.
 
 ```python
 # custom_listener.py
-import json
 from collections.abc import AsyncGenerator
 from typing import Literal
 
@@ -424,14 +425,21 @@ class MyCustomEvent(EventBase[Literal["somethingHappened"]]):
 
 
 class MyCustomEventListener(EventListener):
+    # A handler subscribed with @action.on("somethingHappened") needs this declaration.
     event_models = [MyCustomEvent]
 
-    async def listen(self) -> AsyncGenerator[str | bytes, None]:
+    async def listen(self) -> AsyncGenerator[EventBase, None]:
         # Replace wait_for_status() with cancellable async I/O for your source.
         while True:
             result = await wait_for_status()
-            yield json.dumps({"event": "somethingHappened", "result": result})
+            yield MyCustomEvent(event="somethingHappened", result=result)
 ```
+
+**Migrating existing listeners.** Replace yields of JSON strings or bytes with
+event model instances. If the source supplies JSON, decode it in the listener
+with the model's `model_validate_json()` method and yield the resulting object.
+Handlers receive the same instance. Listeners that yield only built-in events
+can omit `event_models`.
 
 Listeners run as asyncio tasks, so their I/O must not block the event loop.
 
@@ -440,7 +448,7 @@ An ordinary exception ends only the failing listener. A listener can raise
 shutdown, or `FatalStreamError` to signal that the entire event stream must
 fail. The first terminal signal committed to the merged queue determines the
 outcome and promptly requests termination of the remaining event producers.
-Earlier queued messages are delivered before that signal, independently of
+Earlier queued events are delivered before that signal, independently of
 listener finalization. A normal Stream Deck WebSocket closure requests graceful
 shutdown, while abnormal receive failures propagate as `FatalStreamError` with
 the original exception as its cause.
@@ -470,6 +478,41 @@ To use your custom event listener, add it to your `pyproject.toml` file:
 
 The `event_listener_modules` list should contain strings in module format for each module you want to use.
 
+### Registering Custom WebSocket Events
+
+Use explicit WebSocket registration when an extension event arrives as a frame
+on the Stream Deck connection. For example, define the model in `myplugin.wire`.
+
+```python
+from typing import Literal
+
+from streamdeck.models.events import EventBase
+
+
+class RemoteStatus(EventBase[Literal["remoteStatus"]]):
+    result: str
+```
+
+Register it in `pyproject.toml` under `[tool.streamdeck]`.
+
+```toml
+[tool.streamdeck]
+websocket_event_models = ["myplugin.wire:RemoteStatus"]
+```
+
+The corresponding CLI option is `--websocket-event-models myplugin.wire:RemoteStatus`.
+With a programmatic `PluginManager`, register the class before registering
+actions that subscribe to `remoteStatus`.
+
+```python
+from myplugin.wire import RemoteStatus
+
+manager.register_websocket_event_model(RemoteStatus)
+```
+
+Move models previously enabled for WebSocket decoding through a listener's
+`event_models` declaration to one of these explicit registrations. The SDK
+logs invalid WebSocket frames and continues reading subsequent frames.
 
 ## Creating and Packaging Plugins
 

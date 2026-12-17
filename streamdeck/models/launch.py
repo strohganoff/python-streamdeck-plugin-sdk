@@ -54,6 +54,9 @@ class LaunchArguments(BaseSettings):
     event_listener_modules: list[str] | None = None
     """Importable listener module names supplied through repeated --event-listener options (also --event-listener-modules), replacing the TOML list."""
 
+    websocket_event_models: list[str] | None = None
+    """Importable WebSocket event classes supplied through repeated --websocket-event-models options, replacing the TOML list."""
+
     debug_port: int | None = Field(default=None, validation_alias="debug")
     """Debugger port supplied through --debug or -d; a nonzero value enables attachment and waits for a debugger."""
 

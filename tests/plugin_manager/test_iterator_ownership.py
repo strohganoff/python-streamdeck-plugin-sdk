@@ -1,14 +1,14 @@
-"""Verify deterministic closure of the nested runtime event iterators."""
+"""Verify deterministic closure of the runtime's merged event iterator."""
 
 from __future__ import annotations
 
 import asyncio
 import sys
-from contextlib import aclosing
 from typing import TYPE_CHECKING
 
 import pytest
 
+from streamdeck.request_broker import RequestBroker
 from tests.test_utils.fake_event_factories import KeyDownEventFactory
 
 
@@ -23,76 +23,60 @@ if TYPE_CHECKING:
     from streamdeck.models.events import EventBase
 
 
-def test_closing_validated_stream_closes_raw_iterator(
-    plugin_manager: PluginManager,
-) -> None:
-    """Close the nested generator immediately, even if another reference exists."""
-
-    async def scenario() -> None:
-        event = KeyDownEventFactory.build()
-        closed = asyncio.Event()
-
-        async def messages() -> AsyncGenerator[str, None]:
-            try:
-                yield event.model_dump_json()
-                await asyncio.Event().wait()
-            finally:
-                closed.set()
-
-        raw_stream = messages()
-
-        async with aclosing(plugin_manager._stream_event_data(raw_stream)) as events:
-            assert await anext(events) == event
-            assert not closed.is_set()
-
-        assert closed.is_set()
-
-    asyncio.run(scenario())
-
-
-@pytest.mark.parametrize("outcome", ["exhaustion", "dispatch_failure", "cancellation"])
-def test_runtime_closes_raw_iterator_before_listener_shutdown(
+@pytest.mark.parametrize(
+    "outcome", ["exhaustion", "routing_failure", "dispatch_failure", "cancellation"]
+)
+def test_runtime_closes_model_iterator_before_listener_shutdown(
     patch_websocket_transport: Mock,
     patch_event_listener_manager: Mock,
     plugin_manager: PluginManager,
     monkeypatch: pytest.MonkeyPatch,
     outcome: str,
 ) -> None:
-    """Close every started iterator before leaving the listener lifetime."""
+    """Close the merged iterator before leaving the listener lifetime."""
 
     async def scenario() -> None:
         event = KeyDownEventFactory.build()
         closed = asyncio.Event()
         dispatch_started = asyncio.Event()
-        dispatch_error = RuntimeError("dispatch failed")
+        failure = RuntimeError(outcome)
 
-        async def messages() -> AsyncGenerator[str, None]:
+        async def event_stream() -> AsyncGenerator[EventBase, None]:
             try:
-                yield event.model_dump_json()
+                yield event
                 if outcome != "exhaustion":
                     await asyncio.Event().wait()
             finally:
                 closed.set()
 
-        async def dispatch(_event: EventBase) -> None:
+        async def dispatch(received: EventBase) -> None:
+            assert received is event
             dispatch_started.set()
             if outcome == "dispatch_failure":
-                raise dispatch_error
+                raise failure
             if outcome == "cancellation":
                 await asyncio.Event().wait()
 
         async def stop_listeners() -> None:
             assert closed.is_set()
 
-        raw_stream = messages()
-        patch_event_listener_manager.event_stream.return_value = raw_stream
+        model_stream = event_stream()
+        patch_event_listener_manager.event_stream.return_value = model_stream
         patch_event_listener_manager.stop.side_effect = stop_listeners
         monkeypatch.setattr(plugin_manager, "_dispatch_event", dispatch)
 
-        if outcome == "dispatch_failure":
+        if outcome == "routing_failure":
+
+            def fail_routing(_broker: RequestBroker, received: EventBase) -> None:
+                assert received is event
+                raise failure
+
+            monkeypatch.setattr(RequestBroker, "resolve", fail_routing)
+
+        if outcome in ("routing_failure", "dispatch_failure"):
             with pytest.raises(ExceptionGroup) as caught:
                 await asyncio.wait_for(plugin_manager.run(), timeout=1)
-            assert caught.value.exceptions == (dispatch_error,)
+            assert caught.value.exceptions == (failure,)
         elif outcome == "cancellation":
             task = asyncio.create_task(plugin_manager.run())
             await asyncio.wait_for(dispatch_started.wait(), timeout=1)
@@ -103,7 +87,7 @@ def test_runtime_closes_raw_iterator_before_listener_shutdown(
             await asyncio.wait_for(plugin_manager.run(), timeout=1)
 
         assert closed.is_set()
-        assert dispatch_started.is_set()
+        assert dispatch_started.is_set() == (outcome != "routing_failure")
         patch_event_listener_manager.stop.assert_awaited_once()
         patch_websocket_transport.__aexit__.assert_awaited_once()
 

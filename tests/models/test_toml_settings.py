@@ -102,7 +102,7 @@ def test_cli_listener_modules_replace_toml_before_import(tmp_path: Path, flag: s
 
 def test_repeated_listener_aliases_combine_in_one_override(tmp_path: Path):
     """Verify repeated listener aliases combine into a single ordered CLI override."""
-    from streamdeck.websocket import WebSocketClient
+    from streamdeck.websocket import WebSocketEventListener
     from tests.data.dummy_event_listener import DummyEventListener
 
     write_config(
@@ -121,7 +121,7 @@ def test_repeated_listener_aliases_combine_in_one_override(tmp_path: Path):
         "tests.data.dummy_event_listener",
         "streamdeck.websocket",
     ]
-    assert config.event_listeners == [DummyEventListener, WebSocketClient]
+    assert config.event_listeners == [DummyEventListener, WebSocketEventListener]
 
 
 def test_cli_listener_override_retains_toml_actions(tmp_path: Path):

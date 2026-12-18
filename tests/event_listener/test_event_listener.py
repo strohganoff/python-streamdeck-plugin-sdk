@@ -878,13 +878,15 @@ def test_shutdown_waits_for_acquisition_without_starting_consumption(
     asyncio.run(scenario())
 
 
-def test_iterator_closes_before_resource_context() -> None:
+@pytest.mark.parametrize("fail_during_pull", [False, True])
+def test_iterator_closes_before_resource_context(fail_during_pull: bool) -> None:
     """Closing a cancelled reader finishes before releasing its resources."""
 
     async def scenario() -> None:
         manager = EventListenerManager()
         listening = asyncio.Event()
         calls: list[str] = []
+        cleanup_error = RuntimeError("iterator cleanup failed during cancelled pull")
 
         class OwnedListener(ListListener):
             async def listen(self) -> AsyncGenerator[str, None]:
@@ -894,6 +896,8 @@ def test_iterator_closes_before_resource_context() -> None:
                     yield "unreachable"
                 finally:
                     calls.append("iterator")
+                    if fail_during_pull:
+                        raise cleanup_error
 
             async def finalize(self) -> None:
                 calls.append("resource")
@@ -901,7 +905,12 @@ def test_iterator_closes_before_resource_context() -> None:
         manager.add_listener(OwnedListener([]))
         await manager.start()
         await asyncio.wait_for(listening.wait(), timeout=1)
-        await manager.stop()
+        if fail_during_pull:
+            with pytest.raises(ExceptionGroup, match="Event listener cleanup failed") as caught:
+                await manager.stop()
+            assert caught.value.exceptions == (cleanup_error,)
+        else:
+            await manager.stop()
         assert calls == ["iterator", "resource"]
 
     asyncio.run(scenario())

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from contextlib import aclosing
 from typing import TYPE_CHECKING
 
@@ -10,6 +11,9 @@ import pytest
 
 from tests.test_utils.fake_event_factories import KeyDownEventFactory
 
+
+if sys.version_info < (3, 11):
+    from exceptiongroup import ExceptionGroup
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -89,9 +93,9 @@ def test_runtime_closes_raw_iterator_before_listener_shutdown(
         monkeypatch.setattr(plugin_manager, "_dispatch_event", dispatch)
 
         if outcome == "dispatch_failure":
-            with pytest.raises(RuntimeError) as caught:
+            with pytest.raises(ExceptionGroup) as caught:
                 await asyncio.wait_for(plugin_manager.run(), timeout=1)
-            assert caught.value is dispatch_error
+            assert caught.value.exceptions == (dispatch_error,)
         elif outcome == "cancellation":
             task = asyncio.create_task(plugin_manager.run())
             await asyncio.wait_for(dispatch_started.wait(), timeout=1)

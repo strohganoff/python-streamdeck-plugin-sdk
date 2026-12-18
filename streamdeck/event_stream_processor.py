@@ -48,19 +48,27 @@ class EventStreamProcessor:
         self,
         events: AsyncGenerator[EventBase, None],
         dispatch_queue: asyncio.Queue[object],
+        routing_failed: asyncio.Event,
     ) -> None:
         """Queue validated events in stream order."""
         async with aclosing(events):
-            async for event in events:
-                await dispatch_queue.put(event)
+            try:
+                async for event in events:
+                    await dispatch_queue.put(event)
+            except Exception:
+                routing_failed.set()
+                raise
         await dispatch_queue.put(_END_DISPATCH)
 
-    async def _dispatch_events(self, dispatch_queue: asyncio.Queue[object]) -> None:
+    async def _dispatch_events(
+        self, dispatch_queue: asyncio.Queue[object], routing_failed: asyncio.Event
+    ) -> None:
         """Dispatch queued events one at a time, awaiting each handler."""
         while True:
             item = await dispatch_queue.get()
 
-            if item is _END_DISPATCH:
+            # A queue wakeup can reach this task before TaskGroup cancels it.
+            if routing_failed.is_set() or item is _END_DISPATCH:
                 return
             if not isinstance(item, EventBase):
                 raise TypeError(f"Unexpected dispatch queue item: {item!r}")
@@ -74,13 +82,14 @@ class EventStreamProcessor:
             ExceptionGroup: If event routing or dispatch fails or a worker is independently cancelled.
         """
         dispatch_queue: asyncio.Queue[object] = asyncio.Queue()
+        routing_failed = asyncio.Event()
         async with TaskGroup() as tasks:
             router = tasks.create_task(
-                self._route_events(events, dispatch_queue),
+                self._route_events(events, dispatch_queue, routing_failed),
                 name="plugin-event-router",
             )
             dispatcher = tasks.create_task(
-                self._dispatch_events(dispatch_queue),
+                self._dispatch_events(dispatch_queue, routing_failed),
                 name="plugin-event-dispatcher",
             )
 

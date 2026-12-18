@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from streamdeck.event_listener import FatalStreamError
 from streamdeck.event_stream_processor import EventStreamProcessor, WorkerCancelledError
 from tests.test_utils.fake_event_factories import KeyDownEventFactory
 
@@ -68,6 +69,33 @@ def test_dispatch_failure_closes_the_event_source() -> None:
 
         assert captured.value.exceptions == (error,)
         assert source_closed.is_set()
+
+    asyncio.run(scenario())
+
+
+def test_fatal_routing_failure_prevents_queued_dispatch() -> None:
+    """Apply the cutoff before task-group cancellation reaches the dispatcher."""
+
+    async def scenario() -> None:
+        first, second = KeyDownEventFactory.batch(2)
+        fatal = FatalStreamError("source failed")
+        handled: list[EventBase] = []
+
+        async def events() -> AsyncGenerator[EventBase, None]:
+            # Let the dispatcher block on the queue before routing the batch.
+            await asyncio.sleep(0)
+            yield first
+            yield second
+            raise fatal
+
+        async def dispatch(event: EventBase) -> None:
+            handled.append(event)
+
+        with pytest.raises(ExceptionGroup) as caught:
+            await asyncio.wait_for(EventStreamProcessor(dispatch).run(events()), timeout=1)
+
+        assert caught.value.exceptions == (fatal,)
+        assert not handled
 
     asyncio.run(scenario())
 

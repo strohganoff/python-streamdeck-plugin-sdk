@@ -407,21 +407,64 @@ def test_event_stream_requires_explicit_startup() -> None:
 
 
 def test_explicit_lifecycle_owns_listener_tasks() -> None:
-    """Closing an iterator does not stop listeners in an explicit scope."""
+    """Closing the reader stops admission while the scope still owns finalization."""
 
     async def scenario() -> None:
         manager = EventListenerManager()
-        listener = ListListener(["first", "second"], delay=0.001)
+        finalizing = asyncio.Event()
+        finish = asyncio.Event()
+
+        class BlockingListener(ListListener):
+            async def listen(self) -> AsyncGenerator[str, None]:
+                yield "first"
+                yield "unread"
+                await asyncio.Event().wait()
+
+            async def finalize(self) -> None:
+                finalizing.set()
+                await finish.wait()
+                await super().finalize()
+
+        listener = BlockingListener([])
         manager.add_listener(listener)
         async with manager as active:
             assert active is manager
             stream = manager.event_stream()
-            assert await anext(stream) == "first"
-            await stream.aclose()
-            assert not listener.stopped
+            try:
+                assert await anext(stream) == "first"
+                assert manager._event_queue.qsize() == 1
+                await stream.aclose()
+                await asyncio.wait_for(finalizing.wait(), timeout=1)
+                assert manager._event_queue.empty()
+                assert not manager._listener_tasks[0].done()
+            finally:
+                finish.set()
         assert listener.stopped
         task = manager._listener_tasks[0]
         assert task.done()
+
+    asyncio.run(scenario())
+
+
+def test_closing_reader_preserves_unread_fatal_signal() -> None:
+    """Discard unread frames and retain the committed fatal cause."""
+    fatal = FatalStreamError("source failed")
+
+    class FailingListener(ListListener):
+        async def listen(self) -> AsyncGenerator[str, None]:
+            yield "first"
+            yield "unread"
+            raise fatal
+
+    async def scenario() -> None:
+        manager = EventListenerManager()
+        manager.add_listener(FailingListener([]))
+        async with manager:
+            stream = manager.event_stream()
+            assert await anext(stream) == "first"
+            await stream.aclose()
+            assert manager._event_queue.empty()
+            assert manager._terminal_signal is fatal
 
     asyncio.run(scenario())
 

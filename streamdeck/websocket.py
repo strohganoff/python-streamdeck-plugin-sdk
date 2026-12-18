@@ -27,7 +27,7 @@ from websockets.exceptions import (
     WebSocketException,
 )
 
-from streamdeck.event_listener import EventListener, StopStreaming
+from streamdeck.event_listener import EventListener, FatalStreamError, StopStreaming
 from streamdeck.models.events import DEFAULT_EVENT_MODELS
 
 
@@ -175,16 +175,17 @@ class WebSocketEventListener(EventListener):
         except WebSocketException as exc:
             if isinstance(exc, ConnectionClosedOK):
                 logger.debug("Connection was closed normally, stopping the listener.")
-            elif isinstance(exc, ConnectionClosedError):
+                raise StopStreaming from None
+            if isinstance(exc, ConnectionClosedError):
                 logger.exception("Connection was terminated with an error.")
             elif isinstance(exc, ConnectionClosed):
                 logger.exception("Connection was already closed.")
             else:
                 logger.exception("Connection closed due to an unexpected WebSocket error.")
 
-            raise StopStreaming from None
-        except Exception:
+            raise FatalStreamError("Failed to receive events from Stream Deck.") from exc
+        except Exception as exc:
             logger.exception(
                 "Unexpected error while receiving from Stream Deck; stopping the runtime."
             )
-            raise StopStreaming from None
+            raise FatalStreamError("Failed to receive events from Stream Deck.") from exc

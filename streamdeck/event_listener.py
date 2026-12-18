@@ -6,10 +6,11 @@ their JSON messages through a shared stream, where the plugin runtime can
 validate and dispatch them alongside built-in events. Listener event models
 are registered separately by `PluginManager`.
 
-A listener may raise `StopStreaming` to request shutdown of the merged stream.
-Normal completion or an unexpected failure only ends that listener; the
+A listener may raise `StopStreaming` for graceful shutdown of the merged
+stream or `FatalStreamError` for exceptional shutdown.
+Normal completion or another ordinary failure only ends that listener; the
 manager keeps the stream open until a listener requests stream-wide shutdown
-or the consumer exits the managed lifecycle. Termination promptly interrupts
+or the sole reader closes. Termination promptly interrupts
 active consumption; the manager joins the tasks that own listener resources
 when its managed lifetime ends.
 """
@@ -58,6 +59,14 @@ class StopStreaming(Exception):  # noqa: N818
     """
 
 
+class FatalStreamError(Exception):
+    """Signal that the complete merged event stream must fail.
+
+    Raise this from an essential listener when the runtime cannot continue.
+    The manager propagates it to the stream consumer in queue order.
+    """
+
+
 class _LifecycleState(Enum):
     """Mutually exclusive states of the single-use listener manager."""
 
@@ -84,9 +93,11 @@ class EventListenerManager:
         self._listeners: list[EventListener] = []
         self._listener_tasks: list[asyncio.Task[BaseException | None]] = []
         self._cancellable_tasks: set[asyncio.Task[BaseException | None]] = set()
-        self._event_queue: asyncio.Queue[str | bytes | _END_OF_STREAM] = asyncio.Queue()
+        self._event_queue: asyncio.Queue[str | bytes | _END_OF_STREAM | FatalStreamError] = (
+            asyncio.Queue()
+        )
         self._state = _LifecycleState.NEW
-        self._terminal_enqueued = False
+        self._terminal_signal: _END_OF_STREAM | FatalStreamError | None = None
 
     def add_listener(self, listener: EventListener) -> None:
         """Register a listener before the manager starts.
@@ -182,13 +193,13 @@ class EventListenerManager:
                 type(exc_val).__name__,
             )
 
-    def _end_ingress(self) -> None:
-        """Commit termination and interrupt active consumers exactly once."""
-        if self._terminal_enqueued:
+    def _end_ingress(self, signal: _END_OF_STREAM | FatalStreamError) -> None:
+        """Commit the first terminal signal and interrupt active consumers exactly once."""
+        if self._terminal_signal is not None:
             return
 
-        self._terminal_enqueued = True
-        self._event_queue.put_nowait(_END_OF_STREAM)
+        self._terminal_signal = signal
+        self._event_queue.put_nowait(signal)
 
         # The listener reporting termination is already unwinding naturally.
         current_task = asyncio.current_task()
@@ -205,7 +216,7 @@ class EventListenerManager:
         ordinary Python exception chaining.
         """
         # Ingress may end before this task's first scheduled execution.
-        if self._state is not _LifecycleState.RUNNING or self._terminal_enqueued:
+        if self._state is not _LifecycleState.RUNNING or self._terminal_signal is not None:
             return None
 
         opened = False
@@ -216,7 +227,7 @@ class EventListenerManager:
                 # Ingress can end while resource acquisition is suspended.
                 if (
                     cast("_LifecycleState", self._state) is not _LifecycleState.RUNNING
-                    or self._terminal_enqueued
+                    or self._terminal_signal is not None
                 ):
                     return None
 
@@ -227,7 +238,9 @@ class EventListenerManager:
                     source_error = error
                     if isinstance(error, StopStreaming):
                         logger.debug("Event listener requested to stop streaming.")
-                        self._end_ingress()
+                        self._end_ingress(_END_OF_STREAM)
+                    elif isinstance(error, FatalStreamError):
+                        self._end_ingress(error)
                     elif isinstance(error, Exception):
                         logger.exception(
                             "Unexpected error in listener %s. Stopping just this listener.",
@@ -241,16 +254,23 @@ class EventListenerManager:
                     try:
                         async for message in events:
                             # Iteration can suspend while another task ends ingress.
-                            if cast("bool", self._terminal_enqueued):
+                            signal = cast(
+                                "_END_OF_STREAM | FatalStreamError | None", self._terminal_signal
+                            )
+                            if signal is not None:
                                 break
                             self._event_queue.put_nowait(message)
                     except StopStreaming as error:
                         source_error = error
                         logger.debug("Event listener requested to stop streaming.")
-                        self._end_ingress()
+                        self._end_ingress(_END_OF_STREAM)
+                        raise
+                    except FatalStreamError as error:
+                        source_error = error
+                        self._end_ingress(error)
                         raise
                     except Exception as error:
-                        if not self._terminal_enqueued:
+                        if self._terminal_signal is None:
                             source_error = error
                             logger.exception(
                                 "Unexpected error in listener %s. Stopping just this listener.",
@@ -269,7 +289,9 @@ class EventListenerManager:
                 source_error = error
                 if isinstance(error, StopStreaming):
                     logger.debug("Event listener requested to stop streaming.")
-                    self._end_ingress()
+                    self._end_ingress(_END_OF_STREAM)
+                elif isinstance(error, FatalStreamError):
+                    self._end_ingress(error)
                 elif isinstance(error, Exception):
                     logger.exception(
                         "Unexpected error in listener %s. Stopping just this listener.",
@@ -299,7 +321,7 @@ class EventListenerManager:
         # Ingress may already have ended while the managed scope is still active.
         if self._state is not _LifecycleState.STOPPING:
             if self._state is _LifecycleState.RUNNING:
-                self._end_ingress()
+                self._end_ingress(_END_OF_STREAM)
             self._state = _LifecycleState.STOPPING
 
         # Join all owned tasks without forwarding cancellation to their finalizers.
@@ -336,26 +358,35 @@ class EventListenerManager:
     async def event_stream(self) -> AsyncGenerator[str | bytes, None]:
         """Yield messages from the registered listeners until shutdown.
 
-        The caller owns the manager's lifetime, preferably through its async
-        context manager. Iteration neither starts nor stops listeners.
-        Normal completion of an individual listener does not end the stream.
+        The caller owns the manager's lifetime through its async context manager.
+        Closing the sole reader seals admission and discards unread messages.
+        The manager joins the listeners when its scope exits. Normal completion
+        of an individual listener leaves the stream open.
 
         Yields:
             The `str` or `bytes` message emitted by a registered listener.
 
         Raises:
             RuntimeError: If the manager is not running.
+            FatalStreamError: If a listener reports a fatal stream failure.
             TypeError: If the queue contains an unexpected item.
         """
         if self._state is not _LifecycleState.RUNNING:
             raise RuntimeError("The event listener manager is not running.")
-        while True:
-            item = await self._event_queue.get()
-            if item is _END_OF_STREAM:
-                return
-            if not isinstance(item, (str, bytes)):
-                raise TypeError(f"Unexpected event queue item: {item!r}")
-            yield item
+        try:
+            while True:
+                item = await self._event_queue.get()
+                if item is _END_OF_STREAM:
+                    return
+                if isinstance(item, FatalStreamError):
+                    raise item
+                if not isinstance(item, (str, bytes)):
+                    raise TypeError(f"Unexpected event queue item: {item!r}")
+                yield item
+        finally:
+            self._end_ingress(_END_OF_STREAM)
+            while not self._event_queue.empty():
+                self._event_queue.get_nowait()
 
 
 class EventListener(ABC):
@@ -403,6 +434,7 @@ class EventListener(ABC):
             A JSON message that can be validated against `event_models`.
 
         Raises:
-            StopStreaming: To request termination of the entire merged stream.
+            StopStreaming: To request graceful termination of the entire merged stream.
+            FatalStreamError: To report an exceptional stream-wide failure.
             asyncio.CancelledError: When the runtime is shutting down.
         """

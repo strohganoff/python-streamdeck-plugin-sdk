@@ -399,6 +399,17 @@ class MyCustomEventListener(EventListener):
 ```
 
 Listeners run as asyncio tasks, so their I/O must not block the event loop.
+
+An ordinary exception ends only the failing listener. A listener can raise
+`StopStreaming` (from `streamdeck.event_listener`) to request graceful plugin
+shutdown, or `FatalStreamError` to signal that the entire event stream must
+fail. The first terminal signal committed to the merged queue determines the
+outcome and promptly requests termination of the remaining event producers.
+Earlier queued messages are delivered before that signal, independently of
+listener finalization. A normal Stream Deck WebSocket closure requests graceful
+shutdown, while abnormal receive failures propagate as `FatalStreamError` with
+the original exception as its cause.
+
 If a listener owns resources, override the default no-op `open()` async context
 manager (using `contextlib.asynccontextmanager`) and acquire and release its
 resources there. The SDK calls `listen()` inside that context and closes the

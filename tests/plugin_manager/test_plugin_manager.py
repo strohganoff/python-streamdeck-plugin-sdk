@@ -11,14 +11,11 @@ from websockets.exceptions import ConnectionClosedOK
 
 from streamdeck.event_handlers.actions import Action
 from streamdeck.event_listener import EventListenerManager
-from streamdeck.manager import EventAdapter, PluginManager
-from streamdeck.models.events import (  # , event_adapter
-    DEFAULT_EVENT_MODELS,
-    DEFAULT_EVENT_NAMES,
-    EventBase,
-)
+from streamdeck.manager import PluginManager
+from streamdeck.models.events import EventBase
 from streamdeck.request_broker import RequestBroker
 from streamdeck.websocket import WebSocketEventListener, WebSocketTransport
+from tests.test_utils.fake_event_factories import KeyDownEventFactory
 
 
 if sys.version_info < (3, 11):
@@ -47,12 +44,8 @@ def test_plugin_manager_register_event_listener(plugin_manager: PluginManager) -
 
     assert plugin_manager._configured_listeners == [listener]
 
-    # Validate that the PluginManager's EventAdapter has the event model class properly registered.
-    assert len(plugin_manager._event_adapter._models) == len(DEFAULT_EVENT_MODELS) + 1
-    assert mock_event_model_class in plugin_manager._event_adapter._models
-    # Also validate that the event name is in the set of registered event names.
-    assert len(plugin_manager._event_adapter._event_names) == len(DEFAULT_EVENT_NAMES) + 1
-    assert "fake_event_name" in plugin_manager._event_adapter._event_names
+    assert plugin_manager._dispatchable_event_models["fake_event_name"] == {mock_event_model_class}
+    assert not plugin_manager._event_adapter.event_name_exists("fake_event_name")
 
 
 @pytest.mark.usefixtures("patch_websocket_transport", "patch_event_listener_manager")
@@ -83,10 +76,10 @@ def test_plugin_manager_preserves_cancellation_when_cleanup_fails(
     async def run_and_cancel() -> None:
         stream_started = asyncio.Event()
 
-        async def blocked_stream() -> AsyncGenerator[str, None]:
+        async def blocked_stream() -> AsyncGenerator[EventBase, None]:
             stream_started.set()
             await asyncio.Event().wait()
-            yield "{}"
+            yield KeyDownEventFactory.build()
 
         patch_event_listener_manager.event_stream.return_value = blocked_stream()
         patch_event_listener_manager.stop.side_effect = RuntimeError("cleanup failure")
@@ -121,6 +114,7 @@ def test_plugin_manager_adds_websocket_event_listener(
     listener = websocket_call.args[0]
     assert isinstance(listener, WebSocketEventListener)
     assert listener._transport is patch_websocket_transport
+    assert listener._event_adapter is plugin_manager._event_adapter
 
 
 @pytest.mark.integration
@@ -130,27 +124,18 @@ def test_plugin_manager_process_event(
     mocker: pytest_mock.MockerFixture,
     plugin_manager_factory: Callable[[], PluginManager],
 ) -> None:
-    """Test that PluginManager processes events correctly, calling event_adapter.validate_json and handlers_registry.get_event_handlers."""
+    """Dispatch the model from the merged stream without decoding it again."""
     mock_event_listener_mgr, fake_event_messages = mock_event_listener_manager_with_fake_events
     fake_event_message = fake_event_messages[0]
 
     plugin_manager = plugin_manager_factory()
-    validate_json_spy = mocker.spy(EventAdapter, "validate_json")
+    validate_json_spy = mocker.spy(plugin_manager._event_adapter, "validate_json")
     get_event_handlers_spy = mocker.spy(plugin_manager._handlers_registry, "get_event_handlers")
 
     asyncio.run(plugin_manager.run())
 
-    # First check that the EventListenerManager's event_stream() method was called.
-    # This has been stubbed to return the fake_event_message's json string.
     mock_event_listener_mgr.event_stream.assert_called_once()
-
-    # Check that the event_adapter.validate_json method was called with the stub json string returned by listen().
-    # Since this is an instance method, the first argument is the instance itself.
-    validate_json_spy.assert_called_once_with(
-        plugin_manager._event_adapter, fake_event_message.model_dump_json()
-    )
-    # Check that the validate_json method returns the same event type model as the fake_event_message.
-    assert validate_json_spy.spy_return == fake_event_message
+    validate_json_spy.assert_not_called()
 
     # Startup validation inspects registered event bindings before dispatch queries for this event.
     assert get_event_handlers_spy.call_args_list == [
@@ -278,6 +263,7 @@ def test_plugin_manager_uses_fresh_listener_scope_for_each_run(
             (listener,) = manager._listeners
             assert isinstance(listener, WebSocketEventListener)
             assert listener._transport is transport
+            assert listener._event_adapter is plugin_manager._event_adapter
             (task,) = manager._listener_tasks
             assert task.done()
 

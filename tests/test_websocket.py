@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import sys
+from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -17,11 +18,16 @@ from websockets.exceptions import (
 )
 
 from streamdeck.event_listener import FatalStreamError, StopStreaming
+from streamdeck.models.events.adapter import EventAdapter
 from streamdeck.websocket import WebSocketEventListener, WebSocketTransport
+from tests.test_utils.fake_event_factories import KeyDownEventFactory
 
 
 if sys.version_info < (3, 11):
     from exceptiongroup import ExceptionGroup
+
+if TYPE_CHECKING:
+    from streamdeck.models.events import EventBase
 
 
 def test_start_send_and_stop(monkeypatch: pytest.MonkeyPatch, port_number: int) -> None:
@@ -68,20 +74,26 @@ def test_async_context_manager_starts_and_closes_connection(
     asyncio.run(scenario())
 
 
-def test_listen_yields_frames_and_stops_on_connection_close(port_number: int) -> None:
-    """Verify text and binary frames are yielded before connection closure stops streaming."""
+def test_listen_decodes_frames_and_stops_on_connection_close(port_number: int) -> None:
+    """Yield decoded text and binary events before normal connection closure."""
 
     async def scenario() -> None:
         client = WebSocketTransport(port_number)
         connection = Mock()
-        connection.recv = AsyncMock(side_effect=["text", b"binary", ConnectionClosedOK(None, None)])
+        first, second = KeyDownEventFactory.batch(2)
+        connection.recv = AsyncMock(
+            side_effect=[
+                first.model_dump_json(),
+                second.model_dump_json().encode(),
+                ConnectionClosedOK(None, None),
+            ]
+        )
         client._connection = connection
-        received: list[str | bytes] = []
-        # Preserve messages received before the listener signals shutdown.
+        received: list[EventBase] = []
         with pytest.raises(StopStreaming):  # noqa: PT012
-            async for message in WebSocketEventListener(client).listen():
-                received.append(message)  # noqa: PERF401
-        assert received == ["text", b"binary"]
+            async for event in WebSocketEventListener(client, EventAdapter()).listen():
+                received.append(event)  # noqa: PERF401
+        assert received == [first, second]
 
     asyncio.run(scenario())
 
@@ -116,7 +128,7 @@ def test_listen_translates_receive_errors_to_fatal_stream_error(
         transport._connection = connection
 
         with pytest.raises(FatalStreamError) as caught:
-            await anext(WebSocketEventListener(transport).listen())
+            await anext(WebSocketEventListener(transport, EventAdapter()).listen())
 
         assert caught.value.__cause__ is error
 
@@ -142,7 +154,7 @@ def test_listen_logs_normal_closure(
         transport._connection = connection
 
         with pytest.raises(StopStreaming):
-            await anext(WebSocketEventListener(transport).listen())
+            await anext(WebSocketEventListener(transport, EventAdapter()).listen())
 
     caplog.set_level(logging.DEBUG, logger="streamdeck.websocket")
     asyncio.run(scenario())
@@ -161,7 +173,7 @@ def test_listen_preserves_cancellation(port_number: int) -> None:
         transport._connection = connection
 
         with pytest.raises(asyncio.CancelledError):
-            await anext(WebSocketEventListener(transport).listen())
+            await anext(WebSocketEventListener(transport, EventAdapter()).listen())
 
     asyncio.run(scenario())
 
@@ -256,7 +268,7 @@ def test_listener_context_does_not_close_transport(port_number: int) -> None:
         connection = Mock()
         connection.close = AsyncMock()
         transport._connection = connection
-        listener = WebSocketEventListener(transport)
+        listener = WebSocketEventListener(transport, EventAdapter())
         async with listener.open():
             pass
         connection.close.assert_not_awaited()

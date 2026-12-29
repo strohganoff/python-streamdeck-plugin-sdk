@@ -74,8 +74,6 @@ def test_ingress_termination_during_dispatch(
         handled: list[EventBase] = []
 
         class PeerListener(EventListener):
-            event_models: ClassVar[list[type[EventBase]]] = []
-
             @asynccontextmanager
             async def open(self) -> AsyncIterator[None]:
                 try:
@@ -85,10 +83,10 @@ def test_ingress_termination_during_dispatch(
                     if cleanup_fails:
                         raise cleanup_error
 
-            async def listen(self) -> AsyncGenerator[str, None]:
+            async def listen(self) -> AsyncGenerator[EventBase, None]:
                 peer_listening.set()
                 await asyncio.Event().wait()
-                yield "unreachable"
+                yield first
 
         async def receive() -> str:
             frame = next(frames, None)
@@ -206,7 +204,7 @@ def test_handler_failure_preserves_unread_fatal_signal(
         frames = iter([KeyDownEventFactory.build().model_dump_json()])
         dispatch_started = asyncio.Event()
         fatal_committed = asyncio.Event()
-        stream_event_data = plugin_manager._stream_event_data
+        event_stream = EventListenerManager.event_stream
 
         class FailingListener(EventListener):
             event_models: ClassVar[list[type[EventBase]]] = []
@@ -218,15 +216,15 @@ def test_handler_failure_preserves_unread_fatal_signal(
                 finally:
                     fatal_committed.set()
 
-            async def listen(self) -> AsyncGenerator[str, None]:
+            async def listen(self) -> AsyncGenerator[EventBase, None]:
                 await dispatch_started.wait()
                 raise fatal
-                yield "unreachable"
+                yield KeyDownEventFactory.build()
 
         async def pause_after_first_event(
-            messages: AsyncGenerator[str | bytes, None],
+            manager: EventListenerManager,
         ) -> AsyncGenerator[EventBase, None]:
-            async with aclosing(stream_event_data(messages)) as events:
+            async with aclosing(event_stream(manager)) as events:
                 yield await anext(events)
                 await asyncio.Event().wait()
 
@@ -243,7 +241,7 @@ def test_handler_failure_preserves_unread_fatal_signal(
 
         plugin_manager.register_event_listener(FailingListener())
         patch_websocket_transport.receive.side_effect = receive
-        monkeypatch.setattr(plugin_manager, "_stream_event_data", pause_after_first_event)
+        monkeypatch.setattr(EventListenerManager, "event_stream", pause_after_first_event)
         monkeypatch.setattr(plugin_manager, "_dispatch_event", dispatch)
 
         with pytest.raises(ExceptionGroup) as caught:

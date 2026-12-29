@@ -16,13 +16,14 @@ launchers can supply `LaunchArguments(_cli_parse_args=[...])`. The model exclude
 all non-CLI sources. `settings_customise_sources()` directly returns the
 customized CLI source; the model uses the standard `BaseSettings` constructor.
 The entry point reports validation failures as CLI errors. Plugin settings
-independently parse the same process arguments to obtain action and listener
-module overrides.
+independently parse the same process arguments to obtain action module, listener
+module, and WebSocket event model overrides.
 
 ```toml
 [tool.streamdeck]
 action_scripts = ["myplugin.actions"]
 event_listener_modules = ["myplugin.listeners"]
+websocket_event_models = ["myplugin.wire:RemoteStatus"]
 injectable_handler_params = { current_user = {}, instance_data = { scope = "ActionInstance" } }
 ```
 
@@ -40,6 +41,7 @@ config = StreamDeckToolConfig()
 actions = config.actions
 listeners = config.event_listeners
 event_models = config.event_models
+websocket_event_models = config.websocket_event_models
 ```
 
 The plugin directory must be importable before loading these settings; the CLI
@@ -58,8 +60,8 @@ fields. Unknown TOML settings remain ignored.
 The host options `-port` (also `-p`), `-pluginUUID`, `-registerEvent`, and `-info`
 are required. Development options remain `--plugin-dir`, repeated
 `--action-scripts`, repeated `--event-listener` (also `--event-listener-modules`),
-and `--debug` (also `-d`). Each supplied module list replaces its corresponding
-TOML list independently; omitted lists retain TOML values. `--help` requires no
+repeated `--websocket-event-models`, and `--debug` (also `-d`). Each supplied list
+replaces its corresponding TOML list. Omitted lists retain TOML values. `--help` requires no
 host arguments or TOML file. Generated double-dash host option names also work.
 Help and parser errors use argparse formatting; model validation errors are
 logged by the entry point before exiting with status 2. Typer's shell-completion
@@ -77,8 +79,9 @@ flat `plugin_uuid` key.
 
 `StreamDeckToolConfig.settings_customise_sources()` returns the filtered CLI
 source first and the TOML source second. `_add_plugin_module_argument` registers
-help and destinations `action_scripts` and `event_listener_modules`, adding
-`--event-listener` as a shorter alias for `--event-listener-modules`.
+help and destinations `action_scripts`, `event_listener_modules`, and
+`websocket_event_models`. It adds `--event-listener` as a shorter alias for
+`--event-listener-modules`.
 `cli_kebab_case=True` preserves `--action-scripts`; `cli_ignore_unknown_args=True`
 lets this narrow parser ignore host and development options handled by
 `LaunchArguments`. The initial launch parser still rejects unknown options.
@@ -87,7 +90,7 @@ lets this narrow parser ignore host and development options handled by
 config = StreamDeckToolConfig()
 ```
 
-Omitted module options contribute no override, leaving their TOML lists
+Omitted list options contribute no override, leaving their TOML lists
 intact. For programmatic construction, `_cli_parse_args=[]` disables process
 input for this construction; an explicit list can supply test arguments instead.
 
@@ -95,8 +98,9 @@ The installed `streamdeck` command invokes `streamdeck.__main__:main`.
 `main(argv=None)` captures the argument list once and passes it explicitly to both
 settings models. It prepares the module import path, logging, and optional
 debugging before loading plugin settings, then calls `run_plugin(launch, config)`
-to create the manager, register listeners before actions, and run it. The runtime
-function does not parse arguments or load settings. `python -m streamdeck` uses
+to create the manager, register WebSocket models and listeners before configured
+actions, and run it. The runtime function uses the supplied settings.
+`python -m streamdeck` uses
 the same entry point. Startup and execution failures are logged and re-raised.
 
 Process arguments are parsed twice: once for launch validation, then for the
@@ -117,8 +121,11 @@ All three discovery properties use `cached_property`. The listener and event-mod
 properties share a private cached tuple, `_event_listener_objects`, so their
 modules are scanned once per configuration instance. Changing modules or module
 lists after discovery does not refresh these caches; construct a new configuration
-instance to rediscover objects. Event models still reach the manager through
-registered listeners' `event_models`.
+instance to rediscover objects. Listener declarations in `event_models` supply
+models for handler startup validation. `StreamDeckToolConfig.event_models` is
+available for discovery. WebSocket decoding uses the built-ins and the classes
+explicitly listed in `websocket_event_models`. Each configured class must be an
+importable `EventBase` subclass. See the [WebSocket migration example](README.md#registering-custom-websocket-events).
 
 Regression coverage is in
 [`test_toml_settings.py`](tests/models/test_toml_settings.py) and

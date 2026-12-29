@@ -53,7 +53,7 @@ def _add_plugin_module_argument(
         return parser.add_argument(*names, **kwargs)
     if kwargs.get("dest") == "event_listener_modules":
         return parser.add_argument(*names, "--event-listener", **kwargs)
-    if kwargs.get("dest") == "action_scripts":
+    if kwargs.get("dest") in ("action_scripts", "websocket_event_models"):
         return parser.add_argument(*names, **kwargs)
     return None
 
@@ -81,6 +81,7 @@ class StreamDeckToolConfig(BaseSettings):
 
     action_script_modules: Annotated[list[ImportString[ModuleType]], Field(alias="action_scripts")]
     event_listener_modules: list[ImportString[ModuleType]] = Field(default_factory=list)
+    websocket_event_models: list[ImportString[type[EventBase]]] = Field(default_factory=list)
     injectable_handler_params: dict[str, InjectableHandlerParamConfig] = Field(default_factory=dict)
 
     @classmethod

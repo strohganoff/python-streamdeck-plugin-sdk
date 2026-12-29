@@ -222,10 +222,10 @@ def test_handler_can_await_settings_before_response_dispatch(
         responses: asyncio.Queue[events.DidReceiveSettings] = asyncio.Queue()
         handled: list[tuple[str, events.DidReceiveSettings]] = []
 
-        async def event_stream() -> AsyncIterator[str]:
-            yield key_down.model_dump_json()
+        async def event_stream() -> AsyncIterator[events.EventBase]:
+            yield key_down
             response = await responses.get()
-            yield response.model_dump_json()
+            yield response
 
         async def send(data: dict[str, JsonValue]) -> None:
             if data["event"] == "getSettings":

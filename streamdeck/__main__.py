@@ -91,6 +91,9 @@ async def run_plugin(launch: LaunchArguments, config: StreamDeckToolConfig) -> N
     register_context_injectables(context_store, manager.register_injectable_handler_param)
 
     # Register custom event types before validating action handlers.
+    for model in config.websocket_event_models:
+        manager.register_websocket_event_model(model)
+
     for listener_type in config.event_listeners:
         manager.register_event_listener(listener_type())
 

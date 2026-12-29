@@ -2,8 +2,8 @@
 
 `WebSocketTransport` owns the connection and provides the raw async send and
 receive operations. `WebSocketEventListener` is the connection's sole reader;
-its async `listen()` iterator yields inbound messages to the
-`EventListenerManager`, which merges them with messages from custom listeners.
+its async `listen()` iterator decodes inbound frames and yields event models to
+the `EventListenerManager`, which merges them with events from custom listeners.
 
 Outbound commands use the same active connection through the transport's
 `send_event()`. The `StreamDeckCommandSender` builds command payloads and
@@ -19,6 +19,7 @@ import sys
 from logging import getLogger
 from typing import TYPE_CHECKING, cast
 
+from pydantic import ValidationError
 from websockets.asyncio.client import connect
 from websockets.exceptions import (
     ConnectionClosed,
@@ -28,7 +29,6 @@ from websockets.exceptions import (
 )
 
 from streamdeck.event_listener import EventListener, FatalStreamError, StopStreaming
-from streamdeck.models.events import DEFAULT_EVENT_MODELS
 
 
 if sys.version_info < (3, 11):
@@ -38,13 +38,13 @@ if sys.version_info < (3, 11):
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
     from types import TracebackType
-    from typing import ClassVar
 
     from pydantic import JsonValue
     from typing_extensions import Self
     from websockets.asyncio.client import ClientConnection
 
     from streamdeck.models.events import EventBase
+    from streamdeck.models.events.adapter import EventAdapter
 
 
 logger = getLogger("streamdeck.websocket")
@@ -154,24 +154,30 @@ class WebSocketTransport:
 
 
 class WebSocketEventListener(EventListener):
-    """Yield Stream Deck messages received by a WebSocket transport."""
+    """Decode and yield events received by a WebSocket transport."""
 
-    event_models: ClassVar[list[type[EventBase]]] = DEFAULT_EVENT_MODELS
-
-    def __init__(self, transport: WebSocketTransport) -> None:
-        """Initialize the listener with the transport it reads from.
+    def __init__(self, transport: WebSocketTransport, event_adapter: EventAdapter) -> None:
+        """Initialize the listener with its transport and decoder.
 
         Args:
             transport: Active Stream Deck WebSocket transport used to receive
                 inbound frames.
+            event_adapter: Decoder configured with built-in and registered WebSocket models.
         """
         self._transport = transport
+        self._event_adapter = event_adapter
 
-    async def listen(self) -> AsyncGenerator[str | bytes, None]:
-        """Yield frames from the transport's single receive loop."""
+    async def listen(self) -> AsyncGenerator[EventBase, None]:
+        """Decode frames in the transport's single receive loop."""
         try:
             while True:
-                yield await self._transport.receive()
+                frame = await self._transport.receive()
+                try:
+                    event = self._event_adapter.validate_json(frame)
+                except ValidationError:
+                    logger.exception("Error modeling event data.")
+                    continue
+                yield event
         except WebSocketException as exc:
             if isinstance(exc, ConnectionClosedOK):
                 logger.debug("Connection was closed normally, stopping the listener.")

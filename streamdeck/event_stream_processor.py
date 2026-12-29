@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING
 
 from typing_extensions import sentinel
 
-from streamdeck.models.events import EventBase
 from streamdeck.request_broker import ResponseStreamEndedError
 
 
@@ -22,6 +21,7 @@ else:
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable
 
+    from streamdeck.models.events import EventBase
     from streamdeck.request_broker import RequestBroker
 
 
@@ -54,7 +54,7 @@ class EventStreamProcessor:
     async def _route_events(
         self,
         events: AsyncGenerator[EventBase, None],
-        dispatch_queue: asyncio.Queue[object],
+        dispatch_queue: asyncio.Queue[EventBase | _END_DISPATCH],
         routing_failure: asyncio.Future[Exception],
     ) -> None:
         """Resolve response waiters, then queue events for normal dispatch."""
@@ -82,7 +82,7 @@ class EventStreamProcessor:
 
     async def _dispatch_events(
         self,
-        dispatch_queue: asyncio.Queue[object],
+        dispatch_queue: asyncio.Queue[EventBase | _END_DISPATCH],
         routing_failure: asyncio.Future[Exception],
     ) -> None:
         """Dispatch queued events one at a time, awaiting each handler."""
@@ -91,8 +91,6 @@ class EventStreamProcessor:
 
             if item is _END_DISPATCH or routing_failure.done():
                 return
-            if not isinstance(item, EventBase):
-                raise TypeError(f"Unexpected dispatch queue item: {item!r}")
 
             try:
                 await self._dispatch(item)
@@ -108,7 +106,7 @@ class EventStreamProcessor:
         Raises:
             ExceptionGroup: If event routing or dispatch fails or a worker is independently cancelled.
         """
-        dispatch_queue: asyncio.Queue[object] = asyncio.Queue()
+        dispatch_queue: asyncio.Queue[EventBase | _END_DISPATCH] = asyncio.Queue()
         routing_failure: asyncio.Future[Exception] = asyncio.get_running_loop().create_future()
         try:
             async with TaskGroup() as tasks:

@@ -115,8 +115,9 @@ def test_validate_json_with_invalid_data(invalid_event_json: str) -> None:
 
 
 def test_adding_custom_event_allows_validation() -> None:
-    """Test that adding a custom event allows validating JSON for that event."""
+    """Decode a custom event added after the adapter's decoder has been built."""
     adapter = EventAdapter()
+    initial_decoder = adapter.type_adapter
 
     # Create a fake event model
     class DummyEvent(EventBase[Literal["dummyEvent"]]):
@@ -127,6 +128,7 @@ def test_adding_custom_event_allows_validation() -> None:
 
     # Add the custom model
     adapter.add_model(DummyEvent)
+    assert adapter.type_adapter is not initial_decoder
 
     # Create valid JSON for the custom event
     fake_event = DummyEvent(

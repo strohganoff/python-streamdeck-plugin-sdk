@@ -210,6 +210,7 @@ def test_help_does_not_require_host_arguments(capsys: pytest.CaptureFixture[str]
     for name in ("-port", "-pluginUUID", "-registerEvent", "-info", "--action-scripts", "--debug"):
         assert name in help_text
     assert "--event-listener" in help_text
+    assert "--websocket-event-models" in help_text
 
 
 def test_cli_precedence_does_not_import_invalid_toml_action(
@@ -311,7 +312,12 @@ def test_main_logs_startup_and_runtime_failures(
 
     error = RuntimeError(f"{phase} failed")
     listener_type = Mock()
-    config = Mock(event_listeners=[listener_type], actions=[object()], injectable_handler_params={})
+    config = Mock(
+        event_listeners=[listener_type],
+        actions=[object()],
+        injectable_handler_params={},
+        websocket_event_models=[],
+    )
     launch = LaunchArguments(_cli_parse_args=host_args())
     settings_result = error if phase == "settings" else config
     cli_app_run = Mock(side_effect=[launch, settings_result])

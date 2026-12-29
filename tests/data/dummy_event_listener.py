@@ -27,6 +27,6 @@ class DummyEventListener(EventListener):
     event_models: ClassVar[list[type[EventBase]]] = [DummyEvent]
 
     @override
-    async def listen(self) -> AsyncGenerator[str | bytes, None]:
-        """Yields a dummy event."""
-        yield '{"event": "dummy", "something": 42}'
+    async def listen(self) -> AsyncGenerator[EventBase, None]:
+        """Yield a dummy event."""
+        yield DummyEvent(event="dummy", something=42)

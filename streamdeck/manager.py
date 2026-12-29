@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import sys
 from contextlib import aclosing
 from logging import getLogger
 from typing import TYPE_CHECKING
@@ -14,13 +15,17 @@ from streamdeck.event_handlers.actions import Action, ActionBase
 from streamdeck.event_handlers.injectables import InjectableHandlerParamStore
 from streamdeck.event_handlers.registry import HandlersRegistry
 from streamdeck.event_handlers.scopes import ScopeName, scope_for_event
-from streamdeck.event_listener import EventListener, EventListenerManager
+from streamdeck.event_listener import EventListener, EventListenerManager, FatalStreamError
 from streamdeck.event_stream_processor import EventStreamProcessor
 from streamdeck.models.events.adapter import EventAdapter
 from streamdeck.models.events.common import ActionInstanceEventMixin
 from streamdeck.request_broker import RequestBroker
 from streamdeck.utils.logging import configure_streamdeck_logger
 from streamdeck.websocket import WebSocketEventListener, WebSocketTransport
+
+
+if sys.version_info < (3, 11):
+    from exceptiongroup import ExceptionGroup
 
 
 if TYPE_CHECKING:
@@ -222,9 +227,23 @@ class PluginManager:
             listener_manager.add_listener(WebSocketEventListener(transport))
 
             async with listener_manager:
-                await EventStreamProcessor(
-                    request_broker=request_broker,
-                    dispatch=self._dispatch_event,
-                ).run(self._stream_event_data(listener_manager.event_stream()))
+                try:
+                    await EventStreamProcessor(
+                        request_broker=request_broker,
+                        dispatch=self._dispatch_event,
+                    ).run(self._stream_event_data(listener_manager.event_stream()))
+                except Exception as processing_error:
+                    # A handler failure can close the reader before it reaches the fatal marker.
+                    signal = listener_manager._terminal_signal  # noqa: SLF001
+                    if not isinstance(signal, FatalStreamError) or signal is processing_error:
+                        raise
+                    if (
+                        isinstance(processing_error, ExceptionGroup)
+                        and processing_error.subgroup(lambda error: error is signal) is not None
+                    ):
+                        raise
+                    raise ExceptionGroup(
+                        "Event processing failed", [processing_error, signal]
+                    ) from None
 
         logger.info("PluginManager has stopped processing events.")

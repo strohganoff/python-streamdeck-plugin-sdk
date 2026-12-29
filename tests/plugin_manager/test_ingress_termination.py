@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
-from contextlib import asynccontextmanager
+from contextlib import aclosing, asynccontextmanager
 from typing import TYPE_CHECKING, ClassVar
 
 import pytest
@@ -131,5 +131,119 @@ def test_ingress_termination_during_dispatch(
         assert handled == ([] if fatal else [first, second])
         assert all(task.done() for task in plugin_manager._event_listener_manager._listener_tasks)
         patch_websocket_transport.__aexit__.assert_awaited_once()
+
+    asyncio.run(scenario())
+
+
+def test_cancelling_runtime_seals_ingress_before_handler_cleanup_finishes(
+    patch_websocket_transport: Mock,
+    plugin_manager: PluginManager,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Stop the WebSocket reader while the dispatcher is still unwinding."""
+
+    async def scenario() -> None:
+        frames = iter([KeyDownEventFactory.build().model_dump_json()])
+        dispatch_started = asyncio.Event()
+        dispatch_finalizing = asyncio.Event()
+        release_dispatch = asyncio.Event()
+        receive_stopped = asyncio.Event()
+
+        async def receive() -> str:
+            frame = next(frames, None)
+            if frame is not None:
+                return frame
+            try:
+                return await asyncio.Future[str]()
+            finally:
+                receive_stopped.set()
+
+        async def dispatch(_event: EventBase) -> None:
+            try:
+                dispatch_started.set()
+                await asyncio.Event().wait()
+            finally:
+                dispatch_finalizing.set()
+                await release_dispatch.wait()
+
+        patch_websocket_transport.receive.side_effect = receive
+        monkeypatch.setattr(plugin_manager, "_dispatch_event", dispatch)
+
+        runtime = asyncio.create_task(plugin_manager.run())
+        try:
+            await asyncio.wait_for(dispatch_started.wait(), timeout=1)
+            runtime.cancel()
+            await asyncio.wait_for(dispatch_finalizing.wait(), timeout=1)
+            await asyncio.wait_for(receive_stopped.wait(), timeout=1)
+            assert not runtime.done()
+            patch_websocket_transport.__aexit__.assert_not_awaited()
+        finally:
+            release_dispatch.set()
+
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(runtime, timeout=1)
+        patch_websocket_transport.__aexit__.assert_awaited_once()
+
+    asyncio.run(scenario())
+
+
+def test_handler_failure_preserves_unread_fatal_signal(
+    patch_websocket_transport: Mock,
+    plugin_manager: PluginManager,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Report both failures when a handler exits before the router reads the marker."""
+    dispatch_error = RuntimeError("dispatch failed")
+    fatal = FatalStreamError("source failed")
+
+    async def scenario() -> None:
+        frames = iter([KeyDownEventFactory.build().model_dump_json()])
+        dispatch_started = asyncio.Event()
+        fatal_committed = asyncio.Event()
+        stream_event_data = plugin_manager._stream_event_data
+
+        class FailingListener(EventListener):
+            event_models: ClassVar[list[type[EventBase]]] = []
+
+            @asynccontextmanager
+            async def open(self) -> AsyncIterator[None]:
+                try:
+                    yield
+                finally:
+                    fatal_committed.set()
+
+            async def listen(self) -> AsyncGenerator[str, None]:
+                await dispatch_started.wait()
+                raise fatal
+                yield "unreachable"
+
+        async def pause_after_first_event() -> AsyncGenerator[EventBase, None]:
+            async with aclosing(stream_event_data()) as events:
+                yield await anext(events)
+                await asyncio.Event().wait()
+
+        async def dispatch(_event: EventBase) -> None:
+            dispatch_started.set()
+            await fatal_committed.wait()
+            raise dispatch_error
+
+        async def receive() -> str:
+            frame = next(frames, None)
+            if frame is not None:
+                return frame
+            return await asyncio.Future[str]()
+
+        plugin_manager.register_event_listener(FailingListener())
+        patch_websocket_transport.receive.side_effect = receive
+        monkeypatch.setattr(plugin_manager, "_stream_event_data", pause_after_first_event)
+        monkeypatch.setattr(plugin_manager, "_dispatch_event", dispatch)
+
+        with pytest.raises(ExceptionGroup) as caught:
+            await asyncio.wait_for(plugin_manager.run(), timeout=1)
+
+        processing, terminal_signal = caught.value.exceptions
+        assert isinstance(processing, ExceptionGroup)
+        assert processing.exceptions == (dispatch_error,)
+        assert terminal_signal is fatal
 
     asyncio.run(scenario())

@@ -9,9 +9,11 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from streamdeck.command_sender import StreamDeckCommandSender
+from streamdeck.event_listener import FatalStreamError
 from streamdeck.event_stream_processor import EventStreamProcessor, WorkerCancelledError
 from streamdeck.models.events.settings import DidReceiveGlobalSettings
-from streamdeck.request_broker import AsyncEventSender, RequestBroker
+from streamdeck.request_broker import AsyncEventSender, RequestBroker, ResponseStreamEndedError
 from tests.test_utils.fake_event_factories import KeyDownEventFactory
 
 
@@ -188,6 +190,90 @@ def test_router_failure_cancels_dispatcher() -> None:
 
         assert caught.value.exceptions == (error,)
         assert dispatch_finished.is_set()
+
+    asyncio.run(scenario())
+
+
+def test_fatal_routing_failure_prevents_queued_dispatch() -> None:
+    """Apply the cutoff before task-group cancellation reaches the dispatcher."""
+
+    async def scenario() -> None:
+        first, second = KeyDownEventFactory.batch(2)
+        fatal = FatalStreamError("source failed")
+        handled: list[EventBase] = []
+
+        async def events() -> AsyncGenerator[EventBase, None]:
+            # Let the dispatcher block on the queue before routing the batch.
+            await asyncio.sleep(0)
+            yield first
+            yield second
+            raise fatal
+
+        async def dispatch(event: EventBase) -> None:
+            handled.append(event)
+
+        processor = EventStreamProcessor(RequestBroker(AsyncMock(spec=AsyncEventSender)), dispatch)
+        with pytest.raises(ExceptionGroup) as caught:
+            await asyncio.wait_for(processor.run(events()), timeout=1)
+
+        assert caught.value.exceptions == (fatal,)
+        assert not handled
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("handler_fails", [False, True])
+def test_fatal_routing_failure_releases_settings_wait(handler_fails: bool) -> None:
+    """Report the routing failure once and preserve an independent handler failure."""
+
+    async def scenario() -> None:
+        sender = AsyncMock(spec=AsyncEventSender)
+        broker = RequestBroker(sender)
+        commands = StreamDeckCommandSender(broker, "registration")
+        first, second = KeyDownEventFactory.batch(2)
+        sent = asyncio.Event()
+        fatal = FatalStreamError("source failed")
+        handler_error = RuntimeError("handler failed during unwind")
+        response_errors: list[ResponseStreamEndedError] = []
+
+        async def send(_data: object) -> None:
+            sent.set()
+
+        sender.send_event.side_effect = send
+
+        async def events() -> AsyncGenerator[EventBase, None]:
+            yield first
+            await sent.wait()
+            yield second
+            raise fatal
+
+        async def dispatch(event: EventBase) -> None:
+            assert event is first
+            try:
+                await commands.get_settings(first.context, wait_for_response=True, timeout=None)
+            except ResponseStreamEndedError as error:
+                response_errors.append(error)
+                with pytest.raises(ResponseStreamEndedError) as later:
+                    await commands.get_settings(first.context, wait_for_response=True, timeout=None)
+                response_errors.append(later.value)
+                if handler_fails:
+                    raise handler_error from error
+                raise
+
+        processor = EventStreamProcessor(broker, dispatch)
+        with pytest.raises(ExceptionGroup) as caught:
+            await asyncio.wait_for(processor.run(events()), timeout=1)
+
+        if handler_fails:
+            assert len(caught.value.exceptions) == 2
+            assert set(caught.value.exceptions) == {fatal, handler_error}
+        else:
+            assert caught.value.exceptions == (fatal,)
+        pending_error, later_error = response_errors
+        assert pending_error is not later_error
+        assert pending_error.__cause__ is later_error.__cause__ is fatal
+        sender.send_event.assert_awaited_once()
+        assert not broker._pending
 
     asyncio.run(scenario())
 

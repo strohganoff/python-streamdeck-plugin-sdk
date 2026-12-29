@@ -8,7 +8,7 @@ A listener may raise `StopStreaming` for graceful shutdown of the merged
 stream or `FatalStreamError` for exceptional shutdown.
 Normal completion or another ordinary failure only ends that listener; the
 manager keeps the stream open until a listener requests stream-wide shutdown
-or the consumer exits the managed lifecycle. Termination promptly interrupts
+or the sole reader closes. Termination promptly interrupts
 active consumption; the manager joins the tasks that own listener resources
 when its managed lifetime ends.
 """
@@ -94,7 +94,7 @@ class EventListenerManager:
             asyncio.Queue()
         )
         self._state = _LifecycleState.NEW
-        self._terminal_enqueued = False
+        self._terminal_signal: _END_OF_STREAM | FatalStreamError | None = None
 
     def add_listener(self, listener: EventListener) -> None:
         """Register a listener before the manager starts.
@@ -190,10 +190,10 @@ class EventListenerManager:
 
     def _end_ingress(self, signal: _END_OF_STREAM | FatalStreamError) -> None:
         """Commit the first terminal signal and interrupt active consumers exactly once."""
-        if self._terminal_enqueued:
+        if self._terminal_signal is not None:
             return
 
-        self._terminal_enqueued = True
+        self._terminal_signal = signal
         self._event_queue.put_nowait(signal)
 
         # The listener reporting termination is already unwinding naturally.
@@ -211,7 +211,7 @@ class EventListenerManager:
         ordinary Python exception chaining.
         """
         # Ingress may end before this task's first scheduled execution.
-        if self._state is not _LifecycleState.RUNNING or self._terminal_enqueued:
+        if self._state is not _LifecycleState.RUNNING or self._terminal_signal is not None:
             return None
 
         opened = False
@@ -222,7 +222,7 @@ class EventListenerManager:
                 # Ingress can end while resource acquisition is suspended.
                 if (
                     cast("_LifecycleState", self._state) is not _LifecycleState.RUNNING
-                    or self._terminal_enqueued
+                    or self._terminal_signal is not None
                 ):
                     return None
 
@@ -249,7 +249,10 @@ class EventListenerManager:
                     try:
                         async for event in events:
                             # Iteration can suspend while another task ends ingress.
-                            if cast("bool", self._terminal_enqueued):
+                            signal = cast(
+                                "_END_OF_STREAM | FatalStreamError | None", self._terminal_signal
+                            )
+                            if signal is not None:
                                 break
                             if not isinstance(event, EventBase):
                                 raise TypeError(  # noqa: TRY301
@@ -266,11 +269,12 @@ class EventListenerManager:
                         self._end_ingress(error)
                         raise
                     except Exception as error:
-                        source_error = error
-                        logger.exception(
-                            "Unexpected error in listener %s. Stopping just this listener.",
-                            listener,
-                        )
+                        if self._terminal_signal is None:
+                            source_error = error
+                            logger.exception(
+                                "Unexpected error in listener %s. Stopping just this listener.",
+                                listener,
+                            )
                         raise
                     except BaseException as error:
                         # asyncio.CancelledError inherits from BaseException, not Exception.
@@ -353,9 +357,10 @@ class EventListenerManager:
     async def event_stream(self) -> AsyncGenerator[EventBase, None]:
         """Yield events from the registered listeners to a single consumer.
 
-        The caller owns the manager's lifetime, preferably through its async
-        context manager. Iteration neither starts nor stops listeners.
-        Normal completion of an individual listener does not end the stream.
+        The caller owns the manager's lifetime through its async context manager.
+        Closing the sole reader seals admission and discards unread events.
+        The manager joins the listeners when its scope exits. Normal completion
+        of an individual listener leaves the stream open.
 
         Yields:
             The event instance emitted by a registered listener.
@@ -366,13 +371,18 @@ class EventListenerManager:
         """
         if self._state is not _LifecycleState.RUNNING:
             raise RuntimeError("The event listener manager is not running.")
-        while True:
-            item = await self._event_queue.get()
-            if item is _END_OF_STREAM:
-                return
-            if isinstance(item, FatalStreamError):
-                raise item
-            yield item
+        try:
+            while True:
+                item = await self._event_queue.get()
+                if item is _END_OF_STREAM:
+                    return
+                if isinstance(item, FatalStreamError):
+                    raise item
+                yield item
+        finally:
+            self._end_ingress(_END_OF_STREAM)
+            while not self._event_queue.empty():
+                self._event_queue.get_nowait()
 
 
 class EventListener(ABC):

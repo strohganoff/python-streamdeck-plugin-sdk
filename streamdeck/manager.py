@@ -18,7 +18,7 @@ from streamdeck.event_listener import EventListener, EventListenerManager
 from streamdeck.models.events.adapter import EventAdapter
 from streamdeck.models.events.common import ActionInstanceEventMixin
 from streamdeck.utils.logging import configure_streamdeck_logger
-from streamdeck.websocket import WebSocketClient
+from streamdeck.websocket import WebSocketEventListener, WebSocketTransport
 
 
 if TYPE_CHECKING:
@@ -148,21 +148,22 @@ class PluginManager:
         Yields:
             EventBase: The event data received from the event listeners.
         """
-        async for message in self._event_listener_manager.event_stream():
-            try:
-                data: EventBase = self._event_adapter.validate_json(message)
-            except ValidationError:
-                logger.exception("Error modeling event data.")
-                continue
+        async with aclosing(self._event_listener_manager.event_stream()) as messages:
+            async for message in messages:
+                try:
+                    data: EventBase = self._event_adapter.validate_json(message)
+                except ValidationError:
+                    logger.exception("Error modeling event data.")
+                    continue
 
-            logger.debug("Event received: %s", data.event)
+                logger.debug("Event received: %s", data.event)
 
-            # TODO: is this necessary? Or would this be covered by the event adapter validation?
-            if not self._event_adapter.event_name_exists(data.event):
-                logger.error("Invalid event received: %s", data.event)
-                continue
+                # TODO: is this necessary? Or would this be covered by the event adapter validation?
+                if not self._event_adapter.event_name_exists(data.event):
+                    logger.error("Invalid event received: %s", data.event)
+                    continue
 
-            yield data
+                yield data
 
     async def _dispatch_event(self, event: EventBase) -> None:
         """Dispatch an event to the appropriate action handlers.
@@ -192,11 +193,11 @@ class PluginManager:
 
         Raises:
             TypeError: If a registered handler requires a parameter with no stored injectable value.
-            ExceptionGroup: If one or more ordinary event listener cleanup operations fail.
+            ExceptionGroup: If ordinary runtime and cleanup failures occur together, or listener cleanup fails.
         """
-        client = WebSocketClient(port=self._port)
+        transport = WebSocketTransport(port=self._port)
         command_sender = StreamDeckCommandSender(
-            client, plugin_registration_uuid=self._registration_uuid
+            transport, plugin_registration_uuid=self._registration_uuid
         )
         self._injectable_handler_param_store.register(
             "command_sender",
@@ -205,25 +206,15 @@ class PluginManager:
         )
         self._validate_registered_handler_signatures()
 
-        primary_error: BaseException | None = None
-        try:
-            async with client:
-                # Register the WebSocketClient as an event listener, so we can receive Stream Deck events.
-                self.register_event_listener(client)
+        async with transport:
+            await command_sender.send_action_registration(register_event=self._register_event)
+            self.register_event_listener(WebSocketEventListener(transport))
 
-                await command_sender.send_action_registration(register_event=self._register_event)
+            async with (
+                self._event_listener_manager,
+                aclosing(self._stream_event_data()) as event_data_stream,
+            ):
+                async for data in event_data_stream:
+                    await self._dispatch_event(data)
 
-                async with aclosing(self._stream_event_data()) as event_data_stream:
-                    async for data in event_data_stream:
-                        await self._dispatch_event(data)
-
-                logger.info("PluginManager has stopped processing events.")
-        except BaseException as exc:
-            primary_error = exc
-            raise
-        finally:
-            try:
-                await self._event_listener_manager.stop()
-            except BaseException:
-                if primary_error is None:
-                    raise
+        logger.info("PluginManager has stopped processing events.")

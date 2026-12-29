@@ -11,7 +11,7 @@ from streamdeck.models.events import EventBase
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncGenerator
     from typing import ClassVar
 
 
@@ -27,10 +27,6 @@ class DummyEventListener(EventListener):
     event_models: ClassVar[list[type[EventBase]]] = [DummyEvent]
 
     @override
-    async def listen(self) -> AsyncIterator[str | bytes]:
+    async def listen(self) -> AsyncGenerator[str | bytes, None]:
         """Yields a dummy event."""
         yield '{"event": "dummy", "something": 42}'
-
-    @override
-    async def stop(self) -> None:
-        """Doesn't do anything."""

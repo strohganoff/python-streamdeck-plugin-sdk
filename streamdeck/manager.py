@@ -19,6 +19,7 @@ from streamdeck.event_listener import EventListener, EventListenerManager, Fatal
 from streamdeck.event_stream_processor import EventStreamProcessor
 from streamdeck.models.events.adapter import EventAdapter
 from streamdeck.models.events.common import ActionInstanceEventMixin
+from streamdeck.request_broker import RequestBroker
 from streamdeck.utils.logging import configure_streamdeck_logger
 from streamdeck.websocket import WebSocketEventListener, WebSocketTransport
 
@@ -202,8 +203,9 @@ class PluginManager:
             ExceptionGroup: If event processing or runtime cleanup fails.
         """
         transport = WebSocketTransport(port=self._port)
+        request_broker = RequestBroker(transport)
         command_sender = StreamDeckCommandSender(
-            transport, plugin_registration_uuid=self._registration_uuid
+            request_broker, plugin_registration_uuid=self._registration_uuid
         )
         self._injectable_handler_param_store.register(
             "command_sender",

@@ -223,8 +223,10 @@ def test_handler_failure_preserves_unread_fatal_signal(
                 raise fatal
                 yield "unreachable"
 
-        async def pause_after_first_event() -> AsyncGenerator[EventBase, None]:
-            async with aclosing(stream_event_data()) as events:
+        async def pause_after_first_event(
+            messages: AsyncGenerator[str | bytes, None],
+        ) -> AsyncGenerator[EventBase, None]:
+            async with aclosing(stream_event_data(messages)) as events:
                 yield await anext(events)
                 await asyncio.Event().wait()
 

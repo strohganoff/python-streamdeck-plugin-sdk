@@ -109,7 +109,8 @@ def patch_event_listener_manager(monkeypatch: pytest.MonkeyPatch) -> Mock:
     Returns:
         Mock: Mocked instance of EventListenerManager
     """
-    mock_event_listener_manager: Mock = create_autospec(EventListenerManager, spec_set=True)
+    mock_event_listener_manager: Mock = create_autospec(EventListenerManager(), spec_set=True)
+    mock_event_listener_manager._terminal_signal = None
     mock_event_listener_manager.event_stream.return_value = _empty_event_stream()
     mock_event_listener_manager.__aenter__.return_value = mock_event_listener_manager
     mock_event_listener_manager.__aexit__.side_effect = partial(

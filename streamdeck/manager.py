@@ -214,15 +214,16 @@ class PluginManager:
         )
         self._validate_registered_handler_signatures()
 
-        async with transport:
+        async with transport, request_broker:
             await command_sender.send_action_registration(register_event=self._register_event)
             self.register_event_listener(WebSocketEventListener(transport))
 
             async with self._event_listener_manager as listener_manager:
                 try:
-                    await EventStreamProcessor(dispatch=self._dispatch_event).run(
-                        self._stream_event_data()
-                    )
+                    await EventStreamProcessor(
+                        request_broker=request_broker,
+                        dispatch=self._dispatch_event,
+                    ).run(self._stream_event_data())
                 except Exception as processing_error:
                     # A handler failure can close the reader before it reaches the fatal marker.
                     signal = listener_manager._terminal_signal  # noqa: SLF001

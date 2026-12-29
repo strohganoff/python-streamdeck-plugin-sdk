@@ -24,6 +24,16 @@ ResponseEventT = TypeVar("ResponseEventT", bound=EventBase)
 """Event type expected to resolve a pending request."""
 
 
+class ResponseStreamEndedError(RuntimeError):
+    """A response is unavailable because event routing failed."""
+
+    def __init__(self, cause: Exception) -> None:
+        """Preserve the routing failure that ended response delivery."""
+        super().__init__("The response stream is no longer available.")
+        self.cause = cause
+        self.__cause__ = cause
+
+
 @dataclass
 class _PendingRequest(Generic[ResponseEventT]):
     """Store the response details for one outstanding command request."""
@@ -112,6 +122,8 @@ class RequestBroker:
             RuntimeError: If response delivery has ended.
         """
         if self._response_stream_error is not None:
+            if isinstance(self._response_stream_error, ResponseStreamEndedError):
+                raise ResponseStreamEndedError(self._response_stream_error.cause)
             msg = "The response stream is no longer available."
             raise RuntimeError(msg) from self._response_stream_error
 
@@ -207,4 +219,7 @@ class RequestBroker:
         self._pending.clear()
         for pending in pending_requests:
             if not pending.future.done():
-                pending.future.set_exception(error)
+                if isinstance(error, ResponseStreamEndedError):
+                    pending.future.set_exception(ResponseStreamEndedError(error.cause))
+                else:
+                    pending.future.set_exception(error)

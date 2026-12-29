@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from typing_extensions import sentinel
 
 from streamdeck.models.events import EventBase
+from streamdeck.request_broker import ResponseStreamEndedError
 
 
 if sys.version_info >= (3, 11):
@@ -54,20 +55,24 @@ class EventStreamProcessor:
         self,
         events: AsyncGenerator[EventBase, None],
         dispatch_queue: asyncio.Queue[object],
+        routing_failure: asyncio.Future[Exception],
     ) -> None:
         """Resolve response waiters, then queue events for normal dispatch."""
         try:
             async with aclosing(events):
-                async for event in events:
-                    self._request_broker.resolve(event)
-                    await dispatch_queue.put(event)
+                try:
+                    async for event in events:
+                        self._request_broker.resolve(event)
+                        await dispatch_queue.put(event)
+                except Exception as cause:
+                    # Stop dispatch before iterator cleanup or task-group cancellation.
+                    routing_failure.set_result(cause)
+                    self._request_broker.end_response_stream(ResponseStreamEndedError(cause))
+                    raise
         except asyncio.CancelledError:
             self._request_broker.end_response_stream(
                 RuntimeError("The event router was cancelled.")
             )
-            raise
-        except Exception as exc:
-            self._request_broker.end_response_stream(exc)
             raise
         else:
             self._request_broker.end_response_stream(
@@ -75,17 +80,27 @@ class EventStreamProcessor:
             )
             await dispatch_queue.put(_END_DISPATCH)
 
-    async def _dispatch_events(self, dispatch_queue: asyncio.Queue[object]) -> None:
+    async def _dispatch_events(
+        self,
+        dispatch_queue: asyncio.Queue[object],
+        routing_failure: asyncio.Future[Exception],
+    ) -> None:
         """Dispatch queued events one at a time, awaiting each handler."""
         while True:
             item = await dispatch_queue.get()
 
-            if item is _END_DISPATCH:
+            if item is _END_DISPATCH or routing_failure.done():
                 return
             if not isinstance(item, EventBase):
                 raise TypeError(f"Unexpected dispatch queue item: {item!r}")
 
-            await self._dispatch(item)
+            try:
+                await self._dispatch(item)
+            except ResponseStreamEndedError as error:
+                # The router reports the original failure through the task group.
+                if routing_failure.done() and error.cause is routing_failure.result():
+                    return
+                raise
 
     async def run(self, events: AsyncGenerator[EventBase, None]) -> None:
         """Route events concurrently and dispatch them sequentially.
@@ -94,14 +109,15 @@ class EventStreamProcessor:
             ExceptionGroup: If event routing or dispatch fails or a worker is independently cancelled.
         """
         dispatch_queue: asyncio.Queue[object] = asyncio.Queue()
+        routing_failure: asyncio.Future[Exception] = asyncio.get_running_loop().create_future()
         try:
             async with TaskGroup() as tasks:
                 router = tasks.create_task(
-                    self._route_events(events, dispatch_queue),
+                    self._route_events(events, dispatch_queue, routing_failure),
                     name="plugin-event-router",
                 )
                 dispatcher = tasks.create_task(
-                    self._dispatch_events(dispatch_queue),
+                    self._dispatch_events(dispatch_queue, routing_failure),
                     name="plugin-event-dispatcher",
                 )
 

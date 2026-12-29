@@ -5,8 +5,9 @@ import sys
 from unittest.mock import Mock
 
 import pytest
+import pytest_mock
 
-from streamdeck.event_listener import FatalStreamError, _LifecycleState
+from streamdeck.event_listener import EventListenerManager, FatalStreamError, _LifecycleState
 from streamdeck.manager import PluginManager
 
 
@@ -17,13 +18,16 @@ if sys.version_info < (3, 11):
 def test_fatal_websocket_failure_unwinds_runtime(
     patch_websocket_transport: Mock,
     plugin_manager: PluginManager,
+    mocker: pytest_mock.MockerFixture,
 ) -> None:
     """Stop listeners before closing the transport and propagate the failure."""
     error = RuntimeError("receive failed")
     patch_websocket_transport.receive.side_effect = error
+    stop = mocker.spy(EventListenerManager, "stop")
 
     async def close_transport(*args: object) -> None:
-        manager = plugin_manager._event_listener_manager
+        stop.assert_awaited_once()
+        manager = stop.await_args.args[0]
         assert manager._state is _LifecycleState.STOPPED
         for task in manager._listener_tasks:
             assert task.done()

@@ -92,6 +92,10 @@ def handle_will_appear(event_data):
 
 A handler must have a required positional parameter named `event_data` first; the `.on()` decorator checks this when applied. At startup, before opening the WebSocket, the manager checks that any other required parameters have a stored injectable value. The SDK provides `command_sender`; plugins can define additional injected parameters in `pyproject.toml`. The SDK passes injectable values by keyword, so declare them as positional-or-keyword or keyword-only.
 
+The runtime dispatches handlers one at a time. While an async handler awaits
+I/O, the runtime can continue receiving and queueing events. Dispatch resumes
+with the next handler or event once the current handler finishes.
+
 Handlers may be synchronous or asynchronous. Synchronous handlers run directly
 on the event loop, so keep them brief and non-blocking. Use an async handler
 when it needs to await I/O or send commands:
@@ -243,7 +247,8 @@ The CLI entry point `streamdeck.__main__.main(argv=None)` accepts an optional ar
 
 The console command owns the event loop. Code that calls `PluginManager.run()`
 directly must await it, and calls to `StreamDeckCommandSender` methods must also
-be awaited.
+be awaited. An ordinary routing or handler failure stops event processing and
+can reach the caller of `PluginManager.run()` as an `ExceptionGroup`.
 
 In addition to these, there is an additional option to use **debug mode**, which is discussed below.
 
